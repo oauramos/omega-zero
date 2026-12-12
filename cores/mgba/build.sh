@@ -4,6 +4,13 @@ set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 
 device_cflags="-flto=auto"
+a30_cmake=
+# CORE_TARGET=a30: for the Miyoo A30 instead (cores/a30/env.sh)
+if [ "${CORE_TARGET:-}" = a30 ]; then
+	. "$here/../a30/env.sh"
+	device_cflags="$a30_cflags"
+	a30_cmake="-DCMAKE_TOOLCHAIN_FILE=$a30_toolchain"
+fi
 
 usage() {
 	echo "usage: $0 stamp COMMIT | build COMMIT WORKDIR OUT" >&2
@@ -16,6 +23,7 @@ sha256() {
 }
 
 stamp() {
+	if [ "${CORE_TARGET:-}" = a30 ]; then a30_stamp; fi
 	echo "commit=$1"
 	echo "source=https://github.com/libretro/mgba/tree/$1"
 	echo "device_cflags=$device_cflags"
@@ -42,7 +50,8 @@ build() {
 	# the device build's container runs as root over a checkout handed back to the user after
 	# the last build, which git refuses as another's; only that throwaway root is told to trust it
 	if [ "$(id -u)" = 0 ] && [ -f /.dockerenv ]; then
-		git config --global --add safe.directory "$(cd "$src" && pwd)"
+		# (from /, as a worktree's checkout names its repository by a path the container lacks)
+		git -C / config --global --add safe.directory "$(cd "$src" && pwd)"
 	fi
 	[ -d "$src/.git" ] || git init -q "$src"
 	git -C "$src" cat-file -e "$commit^{commit}" 2>/dev/null ||
@@ -54,10 +63,14 @@ build() {
 	done
 
 	cflags=""
-	if [ "$(uname -s)-$(uname -m)" = "Linux-aarch64" ]; then
+	if [ "${CORE_TARGET:-}" = a30 ]; then
+		a30_check
+		cflags="$device_cflags"
+	elif [ "$(uname -s)-$(uname -m)" = "Linux-aarch64" ]; then
 		cflags="$device_cflags"
 	fi
-	cmake -S "$src" -B "$obj" -DLIBMGBA_ONLY=ON -DBUILD_LIBRETRO=ON -DCMAKE_BUILD_TYPE=Release \
+	# shellcheck disable=SC2086
+	cmake -S "$src" -B "$obj" -DLIBMGBA_ONLY=ON -DBUILD_LIBRETRO=ON -DCMAKE_BUILD_TYPE=Release $a30_cmake \
 		-DCMAKE_C_FLAGS="$cflags" >/dev/null
 	cmake --build "$obj" --target mgba_libretro --parallel "$(getconf _NPROCESSORS_ONLN)" >/dev/null
 

@@ -1,4 +1,28 @@
 #!/bin/sh
-# The Miyoo A30's stock firmware runs this at every boot: Emellie Slot in place of spruceOS.
-# spruceOS's own is kept beside it, updater.spruce, and a30.sh falls back on it.
-exec sh /mnt/SDCARD/Emellie/System/a30.sh
+# The Miyoo A30's stock firmware runs this at every boot: Emellie Slot as the whole system.
+# A new version comes as EmellieSlot.zip on the card's root, unpacked over the card here first
+# (as MinUI does), with the unzip this folder brings: the firmware's busybox has none to trust.
+SD=/mnt/SDCARD
+UPDATE="$SD/EmellieSlot.zip"
+
+# the firmware pipes this through tee into a log, and tee may go: a write after would end it
+exec >/dev/null 2>&1
+
+if [ -f "$UPDATE" ]; then
+	# the zip holds this folder too: the running script and its unzip are kept out of its way
+	rm -rf "$SD/.tmp_update-old"
+	mv "$SD/.tmp_update" "$SD/.tmp_update-old"
+	if "$SD/.tmp_update-old/a30/unzip" -o "$UPDATE" -d "$SD" > "$SD/EmellieSlot-install.log" 2>&1; then
+		rm -f "$UPDATE"
+		rm -rf "$SD/.tmp_update-old"
+	else
+		# a torn zip: the old updater back, the zip left for another try (its log beside it)
+		rm -rf "$SD/.tmp_update"
+		mv "$SD/.tmp_update-old" "$SD/.tmp_update"
+	fi
+	sync
+fi
+
+[ -f "$SD/Emellie/System/a30.sh" ] && exec sh "$SD/Emellie/System/a30.sh"
+# nothing to start: off, rather than the stock launcher reorganising the card
+poweroff

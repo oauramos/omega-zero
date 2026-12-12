@@ -5,6 +5,14 @@ here="$(cd "$(dirname "$0")" && pwd)"
 
 device_cflags="-mcpu=cortex-a53"
 
+platform=unix
+a30_make=
+# CORE_TARGET=a30: for the Miyoo A30 instead (cores/a30/env.sh)
+if [ "${CORE_TARGET:-}" = a30 ]; then
+	. "$here/../a30/env.sh"
+	device_cflags="$a30_cflags"
+fi
+
 usage() {
 	echo "usage: $0 stamp COMMIT | build COMMIT TARBALL WORKDIR OUT" >&2
 	exit 2
@@ -16,9 +24,10 @@ sha256() {
 }
 
 stamp() {
+	if [ "${CORE_TARGET:-}" = a30 ]; then a30_stamp; fi
 	echo "commit=$1"
 	echo "source=https://github.com/libretro/Genesis-Plus-GX/archive/$1.tar.gz"
-	echo "recipe=make -f Makefile.libretro platform=unix"
+	echo "recipe=make -f Makefile.libretro platform=$platform"
 	echo "device_cflags=$device_cflags"
 	for p in "$here"/*.patch; do
 		[ -f "$p" ] || continue
@@ -51,9 +60,11 @@ build() {
 
 	apply_patches "$src"
 
+	if [ "${CORE_TARGET:-}" = a30 ]; then a30_check; fi
 	# The Makefile asks git for the version, which here would name omega-zero's commit.
+	# shellcheck disable=SC2086
 	CFLAGS="$device_cflags" CXXFLAGS="$device_cflags" \
-		make -C "$src" -f Makefile.libretro platform=unix \
+		make -C "$src" -f Makefile.libretro platform="$platform" $a30_make \
 		GIT_VERSION="\" $(printf %s "$commit" | cut -c1-7)\"" \
 		-j"$(getconf _NPROCESSORS_ONLN)"
 

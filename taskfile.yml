@@ -918,6 +918,237 @@ tasks:
       - file target-a30/{{.TARGET}}/device/emellie-slot | grep -q "ARM, EABI5"
       - 'echo "built target-a30/{{.TARGET}}/device/emellie-slot"'
 
+  a30:sh:
+    desc: >-
+      Run CMD where the A30's cores build: the amd64 box build:a30 uses, with zig 0.13 as `zig`
+      (cores/a30 wraps it as the A30's compilers). pip's download and zig's cache keep in the
+      emellie-a30-cache volume; what the container leaves in the checkout is handed back
+    internal: true
+    requires:
+      vars: [CMD]
+    cmds:
+      - |
+        set -eu
+        docker run --rm --network host -e HOST_ID="$(id -u):$(id -g)" -e CORE_TARGET=a30 \
+          -e ZIG_GLOBAL_CACHE_DIR=/root/.cache/zig \
+          -v omega-zero-rustup-amd64:/usr/local/rustup -v omega-zero-cargo:/usr/local/cargo/registry \
+          -v emellie-a30-cache:/root/.cache \
+          -v "$PWD":/src -w /src rust:1-bullseye sh -c '
+          set -e
+          command -v pip3 >/dev/null || sh cores/dsperate/apt.sh python3-pip
+          python3 -c "import ziglang" 2>/dev/null || pip3 install -q ziglang==0.13.0
+          ln -sf "$(python3 -c "import ziglang, os; print(os.path.dirname(ziglang.__file__))")/zig" /usr/local/bin/zig
+          {{.CMD}}
+          status=$?
+          find /src -xdev -user 0 -exec chown "$HOST_ID" {} + 2>/dev/null
+          exit $status'
+
+  core:a30:
+    desc: >-
+      Build cores/DIR's core for the Miyoo A30 into vendor-a30/LIB_libretro.so, from TARBALL
+      (none for mGBA, which fetches its own) at COMMIT, and check it asks the A30 for nothing it
+      lacks (cores/a30/check.sh)
+    internal: true
+    requires:
+      vars: [DIR, LIB, COMMIT]
+    status:
+      - test -f vendor-a30/{{.LIB}}_libretro.so
+      - test "$(cat vendor-a30/{{.LIB}}_libretro.so.meta 2>/dev/null)" = "$(CORE_TARGET=a30 sh cores/{{.DIR}}/build.sh stamp {{.COMMIT}})"
+    cmds:
+      - task: a30:sh
+        vars:
+          CMD: >-
+            {{if eq .DIR "mgba" "armgba"}}sh cores/dsperate/apt.sh cmake &&{{end}}
+            sh cores/{{.DIR}}/build.sh build {{.COMMIT}} {{.TARBALL}} target-a30/{{.DIR}}
+            vendor-a30/{{.LIB}}_libretro.so
+      - sh cores/a30/check.sh vendor-a30/{{.LIB}}_libretro.so
+
+  core:mgba:a30:
+    desc: Build mGBA for the Miyoo A30 from the pinned commit and cores/mgba's patches
+    cmds:
+      - task: core:a30
+        vars: {DIR: mgba, LIB: mgba, COMMIT: '{{.MGBA_COMMIT}}'}
+
+  core:gpsp:a30:
+    desc: Build gpSP for the Miyoo A30, with its 32-bit ARM dynarec, from vendor/gpsp-src.tar.gz
+    cmds:
+      - task: core:src
+        vars: {NAME: gpsp, COMMIT: '{{.GPSP_COMMIT}}', FILE: Makefile}
+      - task: core:a30
+        vars: {DIR: gpsp, LIB: gpsp, COMMIT: '{{.GPSP_COMMIT}}', TARBALL: vendor/gpsp-src.tar.gz}
+
+  core:armgba:a30:
+    desc: Build armGBA (arqGBA) for the Miyoo A30, with its 32-bit ARM recompiler
+    cmds:
+      - task: core:src:git
+        vars: {NAME: armgba, REPO: Arqulation/arqGBA, COMMIT: '{{.ARMGBA_COMMIT}}', FILE: libretro/libretro.c}
+      - task: core:a30
+        vars: {DIR: armgba, LIB: armgba, COMMIT: '{{.ARMGBA_COMMIT}}', TARBALL: vendor/armgba-src.tar.gz}
+
+  core:snes9x:a30:
+    desc: Build Snes9x for the Miyoo A30
+    cmds:
+      - task: core:src
+        vars: {NAME: snes9x, COMMIT: '{{.SNES9X_COMMIT}}', FILE: libretro/Makefile}
+      - task: core:a30
+        vars: {DIR: snes9x, LIB: snes9x, COMMIT: '{{.SNES9X_COMMIT}}', TARBALL: vendor/snes9x-src.tar.gz}
+
+  core:gambatte:a30:
+    desc: Build Gambatte for the Miyoo A30
+    cmds:
+      - task: core:src
+        vars: {NAME: gambatte-libretro, COMMIT: '{{.GAMBATTE_COMMIT}}', FILE: Makefile.libretro}
+      - task: core:a30
+        vars: {DIR: gambatte, LIB: gambatte, COMMIT: '{{.GAMBATTE_COMMIT}}', TARBALL: vendor/gambatte-libretro-src.tar.gz}
+
+  core:supafaust:a30:
+    desc: Build Supafaust for the Miyoo A30
+    cmds:
+      - task: core:src
+        vars: {NAME: supafaust, COMMIT: '{{.SUPAFAUST_COMMIT}}', FILE: Makefile}
+      - task: core:a30
+        vars: {DIR: supafaust, LIB: mednafen_supafaust, COMMIT: '{{.SUPAFAUST_COMMIT}}', TARBALL: vendor/supafaust-src.tar.gz}
+
+  core:pcsx:a30:
+    desc: Build pcsx_rearmed for the Miyoo A30, with its 32-bit ARM dynarec and NEON GPU
+    cmds:
+      - task: core:src
+        vars: {NAME: pcsx_rearmed, COMMIT: '{{.PCSX_COMMIT}}', FILE: Makefile.libretro}
+      - task: core:a30
+        vars: {DIR: pcsx_rearmed, LIB: pcsx_rearmed, COMMIT: '{{.PCSX_COMMIT}}', TARBALL: vendor/pcsx_rearmed-src.tar.gz}
+
+  core:picodrive:a30:
+    desc: Build PicoDrive for the Miyoo A30
+    cmds:
+      - task: core:src:git
+        vars: {NAME: picodrive, COMMIT: '{{.PICODRIVE_COMMIT}}', FILE: Makefile.libretro}
+      - task: core:a30
+        vars: {DIR: picodrive, LIB: picodrive, COMMIT: '{{.PICODRIVE_COMMIT}}', TARBALL: vendor/picodrive-src.tar.gz}
+
+  core:gpgx:a30:
+    desc: Build Genesis Plus GX for the Miyoo A30
+    cmds:
+      - task: core:src
+        vars: {NAME: Genesis-Plus-GX, COMMIT: '{{.GPGX_COMMIT}}', FILE: Makefile.libretro}
+      - task: core:a30
+        vars: {DIR: genesis_plus_gx, LIB: genesis_plus_gx, COMMIT: '{{.GPGX_COMMIT}}', TARBALL: vendor/Genesis-Plus-GX-src.tar.gz}
+
+  core:fceumm:a30:
+    desc: Build FCEUmm for the Miyoo A30
+    cmds:
+      - task: core:src
+        vars: {NAME: libretro-fceumm, COMMIT: '{{.FCEUMM_COMMIT}}', FILE: Makefile.libretro}
+      - task: core:a30
+        vars: {DIR: fceumm, LIB: fceumm, COMMIT: '{{.FCEUMM_COMMIT}}', TARBALL: vendor/libretro-fceumm-src.tar.gz}
+
+  core:nestopia:a30:
+    desc: Build Nestopia UE for the Miyoo A30
+    cmds:
+      - task: core:src
+        vars: {NAME: nestopia, COMMIT: '{{.NESTOPIA_COMMIT}}', FILE: libretro/Makefile}
+      - task: core:a30
+        vars: {DIR: nestopia, LIB: nestopia, COMMIT: '{{.NESTOPIA_COMMIT}}', TARBALL: vendor/nestopia-src.tar.gz}
+
+  cores:a30:
+    desc: >-
+      Build every core the Miyoo A30 runs into vendor-a30/, one after another (each build
+      already uses every CPU): mGBA, gpSP, armGBA, Snes9x, Supafaust, pcsx_rearmed, Gambatte,
+      PicoDrive, Genesis Plus GX, FCEUmm and Nestopia
+    cmds:
+      - task: core:mgba:a30
+      - task: core:gpsp:a30
+      - task: core:armgba:a30
+      - task: core:snes9x:a30
+      - task: core:supafaust:a30
+      - task: core:pcsx:a30
+      - task: core:gambatte:a30
+      - task: core:picodrive:a30
+      - task: core:gpgx:a30
+      - task: core:fceumm:a30
+      - task: core:nestopia:a30
+
+  vendor:unzip:a30:
+    desc: >-
+      Build Info-ZIP's UnZip 6.0 for the Miyoo A30 into vendor-a30/unzip, its licence beside it
+      as vendor-a30/unzip-LICENSE, from the upstream tarball at its pinned SHA-256: what the
+      card's .tmp_update/updater unpacks EmellieSlot.zip with
+    vars:
+      UNZIP_SHA256: 036d96991646d0449ed0aa952e4fbe21b476ce994abc276e49d30e686708bd37
+    status:
+      - test -f vendor-a30/unzip
+      - test -f vendor-a30/unzip-LICENSE
+      - test "$(cat vendor-a30/unzip.meta 2>/dev/null)" = "$(sh cores/a30/unzip.sh stamp {{.UNZIP_SHA256}})"
+    cmds:
+      - |
+        set -eu
+        mkdir -p vendor
+        if ! echo "{{.UNZIP_SHA256}}  vendor/unzip60.tar.gz" | sha256sum -c - >/dev/null 2>&1; then
+          rm -f vendor/unzip60.tar.gz
+          curl -fsSL -o vendor/unzip60.tar.gz https://downloads.sourceforge.net/infozip/unzip60.tar.gz
+          echo "{{.UNZIP_SHA256}}  vendor/unzip60.tar.gz" | sha256sum -c -
+        fi
+      - task: a30:sh
+        vars:
+          CMD: sh cores/a30/unzip.sh build {{.UNZIP_SHA256}} vendor/unzip60.tar.gz target-a30/unzip vendor-a30/unzip
+      - sh cores/a30/check.sh vendor-a30/unzip
+
+  dist:a30:
+    desc: >-
+      Build the Miyoo A30's card into OUT (./dist-a30 by default) and the same as one zip,
+      ZIP (./release-a30/EmellieSlot.zip). A first install is the zip unpacked onto a card's root (or OUT's
+      contents copied there); an update is EmellieSlot.zip put on the root of a card that has
+      it, which .tmp_update/updater unpacks at the next boot. Nothing from spruceOS: its cores,
+      its unzip and its stick are Emellie Slot's own
+    deps: [cores:a30, build:a30, vendor:unzip:a30]
+    vars:
+      OUT: '{{.OUT | default "dist-a30"}}'
+      ZIP: '{{.ZIP | default "release-a30/EmellieSlot.zip"}}'
+      BIN: target-a30/armv7-unknown-linux-gnueabihf/device/emellie-slot
+    cmds:
+      - rm -rf {{.OUT}} {{.ZIP}}
+      - mkdir -p {{.OUT}}/Emellie/System {{.OUT}}/.tmp_update/a30
+      - cp -R card-a30/. {{.OUT}}/
+      - cp {{.BIN}} {{.OUT}}/Emellie/System/emellie-slot
+      - cp vendor-a30/unzip {{.OUT}}/.tmp_update/a30/unzip
+      - |
+        set -eu
+        for lib in {{.DEVICE_CORES}}; do
+          file "vendor-a30/${lib}_libretro.so" | grep -q "ARM, EABI5"
+          cp "vendor-a30/${lib}_libretro.so" {{.OUT}}/Emellie/System/
+        done
+      - cp -r licenses {{.OUT}}/Emellie/System/licenses
+      - cp vendor-a30/unzip-LICENSE {{.OUT}}/Emellie/System/licenses/unzip-Info-ZIP.txt
+      - |
+        set -euo pipefail
+        # the cores' source, build stamps and patches beside them, as on the H700's card
+        lic={{.OUT}}/Emellie/System/licenses
+        sha="$(cat vendor/gpsp-src.sha)"
+        cp vendor/gpsp-src.tar.gz "$lic/gpsp-${sha}.tar.gz"
+        cp vendor-a30/gpsp_libretro.so.meta "$lic/gpsp-${sha}.meta"
+        commit="$(grep '^commit=' vendor-a30/mgba_libretro.so.meta | cut -d= -f2)"
+        cp vendor-a30/mgba_libretro.so.meta "$lic/mgba-${commit}.meta"
+        for p in cores/gpsp/*.patch cores/mgba/*.patch; do
+          cp "$p" "$lic/$(basename "$(dirname "$p")")-$(basename "$p")"
+        done
+        for core in {{.SOURCE_CORES}}; do
+          name="${core%%:*}" lib="${core#*:}"
+          sha="$(cat "vendor/$name-src.sha")"
+          cp "vendor/$name-src.tar.gz" "$lic/$name-${sha}.tar.gz"
+          cp "vendor-a30/${lib}_libretro.so.meta" "$lic/$name-${sha}.meta"
+          for p in cores/$name/*.patch; do
+            [ -f "$p" ] || continue
+            cp "$p" "$lic/$name-$(basename "$p")"
+          done
+        done
+      - |
+        set -eu
+        # the zip holds Emellie Slot's own files alone: a card's games, saves and settings are
+        # never in it, so an update leaves them be
+        mkdir -p "$(dirname {{.ZIP}})"
+        out="$(cd "$(dirname {{.ZIP}})" && pwd)/$(basename {{.ZIP}})"
+        cd {{.OUT}} && zip -q -r -X "$out" .tmp_update Emellie
+      - 'echo "A30 card at {{.OUT}}, its zip at {{.ZIP}}"'
+
   bench:device:
     desc: Build core_bench, omega-retro's headless core benchmark, for the H700. It never ships
     cmds:

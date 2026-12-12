@@ -1,7 +1,7 @@
 #!/bin/sh
 # Emellie Slot as the Miyoo A30's whole system, started by .tmp_update/updater: the handheld
-# made ready as spruceOS made it (its device_init, tina-stock/A30.sh), then Emellie Slot, again
-# whenever it leaves. One that cannot stay up hands the card back to spruceOS, while it is there.
+# made ready, then Emellie Slot, again whenever it leaves. One that cannot stay up turns the A30
+# off (its log says why), rather than leave the card to the stock launcher.
 SD=/mnt/SDCARD
 export OMEGA_ROOT="$SD/Emellie"
 SYS="$OMEGA_ROOT/System"
@@ -10,8 +10,6 @@ LOG="$OMEGA_ROOT/a30.log"
 export MALLOC_ARENA_MAX=1
 # ponytail: audio queue every 300 presents, to chase the PS1 noise; drop once found
 export OMEGA_TRACE=1
-# spruceOS's libstdc++, newer than the stock one: its armhf cores (gambatte) need GLIBCXX_3.4.29
-export LD_LIBRARY_PATH="$SYS/a30/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 log() { echo "$(date '+%H:%M:%S') $*" >> "$LOG"; }
 
@@ -70,12 +68,8 @@ amixer -q cset name='DACL Mixer AIF1DA0L Switch' on
 amixer -q cset name='DACR Mixer AIF1DA0R Switch' on
 amixer -q set 'Soft Volume Master' 255
 
-# the stick: joypad builds MIYOO Pad1 out of the keys (event3), joystickinput reads the stick off
-# its UART, calibrated by the stock firmware's /config/joypad.config, onto that pad's axes
-"$SYS/a30/joypad" /dev/input/event3 &
-sleep 0.3
-"$SYS/a30/joystickinput" /dev/ttyS0 /config/joypad.config -axis /dev/input/event4 \
-	-key /dev/input/event3 &
+# the keys are read off their own input device and the stick off its serial line, both by
+# emellie-slot itself (input/uart_stick.rs)
 
 fails=0
 while :; do
@@ -89,10 +83,12 @@ while :; do
 	else
 		fails=0
 	fi
-	if [ "$fails" -ge 3 ] && [ -f "$SD/.tmp_update/updater.spruce" ]; then
-		log "three quick falls, back to spruceOS"
-		killall joystickinput joypad 2>/dev/null
-		exec sh "$SD/.tmp_update/updater.spruce"
+	if [ "$fails" -ge 3 ]; then
+		log "three quick falls, off"
+		sync
+		poweroff
+		# poweroff returns while the system goes down: the firmware must not start this again
+		while :; do sleep 60; done
 	fi
 	sleep 1
 done

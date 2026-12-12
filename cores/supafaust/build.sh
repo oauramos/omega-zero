@@ -7,6 +7,12 @@ device_cflags="-mcpu=cortex-a53"
 # Supafaust is C++. libstdc++ and libgcc go into the core itself, so it never asks BaseOS for
 # a libstdc++ as new as the one it was built with; its version script keeps them out of sight.
 device_ldflags="-static-libstdc++ -static-libgcc"
+a30_make=
+# CORE_TARGET=a30: for the Miyoo A30 instead (cores/a30/env.sh)
+if [ "${CORE_TARGET:-}" = a30 ]; then
+	. "$here/../a30/env.sh"
+	device_cflags="$a30_cflags"
+fi
 
 usage() {
 	echo "usage: $0 stamp COMMIT | build COMMIT TARBALL WORKDIR OUT" >&2
@@ -19,6 +25,7 @@ sha256() {
 }
 
 stamp() {
+	if [ "${CORE_TARGET:-}" = a30 ]; then a30_stamp; fi
 	echo "commit=$1"
 	echo "source=https://github.com/libretro/supafaust/archive/$1.tar.gz"
 	echo "recipe=make platform=unix"
@@ -57,14 +64,21 @@ build() {
 
 	apply_patches "$src"
 
-	case "$(uname -s)-$(uname -m)" in
-	Linux-aarch64)
+	case "${CORE_TARGET:-}-$(uname -s)-$(uname -m)" in
+	a30-*)
+		a30_check
 		platform=unix
 		lib=mednafen_supafaust_libretro.so
 		cflags="$device_cflags"
 		ldflags="$device_ldflags"
 		;;
-	Darwin-*)
+	-Linux-aarch64)
+		platform=unix
+		lib=mednafen_supafaust_libretro.so
+		cflags="$device_cflags"
+		ldflags="$device_ldflags"
+		;;
+	-Darwin-*)
 		platform=osx
 		lib=mednafen_supafaust_libretro.dylib
 		cflags=""
@@ -77,7 +91,8 @@ build() {
 	esac
 
 	# The Makefile asks git for the version, which here would name omega-zero's commit.
-	CXXFLAGS="$cflags" LDFLAGS="$ldflags" make -C "$src" platform="$platform" \
+	# shellcheck disable=SC2086
+	CXXFLAGS="$cflags" LDFLAGS="$ldflags" make -C "$src" platform="$platform" $a30_make \
 		GIT_VERSION="\" $(printf %s "$commit" | cut -c1-7)\"" \
 		-j"$(getconf _NPROCESSORS_ONLN)"
 

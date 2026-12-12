@@ -1,0 +1,20 @@
+#!/bin/sh
+# zig cc / zig c++ for the Miyoo A30: a Cortex-A7, hard-float with NEON, on glibc 2.17. C++
+# takes zig's libc++, linked into the core itself, so a core asks the A30 for no libstdc++.
+# Flags meant for gcc that zig's clang refuses or that would undo the target are dropped.
+case "$(basename "$0")" in
+*++) mode=c++ ;;
+*) mode=cc ;;
+esac
+for a; do
+	shift
+	case "$a" in
+	-static-libstdc++ | -static-libgcc | -fuse-linker-plugin | -fwhole-program) continue ;;
+	-flto | -flto=* | -fno-fat-lto-objects) continue ;;
+	-march=* | -mtune=* | -mcpu=* | -mfpu=* | -mfloat-abi=* | -m32 | -m64) continue ;;
+	-lstdc++) a=-lc++ ;;
+	-Wl,-no-undefined) a=-Wl,--no-undefined ;;
+	esac
+	set -- "$@" "$a"
+done
+exec zig "$mode" -target arm-linux-gnueabihf.2.17 -mcpu=cortex_a7 -mfpu=neon-vfpv4 -mfloat-abi=hard "$@"

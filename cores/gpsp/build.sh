@@ -4,6 +4,14 @@ set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 
 device_cflags="-mcpu=cortex-a53"
+platform=arm64
+a30_make=
+# CORE_TARGET=a30: for the Miyoo A30 instead, with gpSP's 32-bit ARM dynarec (cores/a30/env.sh)
+if [ "${CORE_TARGET:-}" = a30 ]; then
+	. "$here/../a30/env.sh"
+	device_cflags="$a30_cflags"
+	platform=armv7-hardfloat
+fi
 
 usage() {
 	echo "usage: $0 stamp COMMIT | build COMMIT TARBALL WORKDIR OUT" >&2
@@ -16,9 +24,10 @@ sha256() {
 }
 
 stamp() {
+	if [ "${CORE_TARGET:-}" = a30 ]; then a30_stamp; fi
 	echo "commit=$1"
 	echo "source=https://github.com/libretro/gpsp/archive/$1.tar.gz"
-	echo "recipe=make platform=arm64"
+	echo "recipe=make platform=$platform"
 	echo "device_cflags=$device_cflags"
 	for p in "$here"/*.patch; do
 		echo "patch=$(basename "$p") sha256:$(sha256 "$p")"
@@ -44,7 +53,9 @@ build() {
 		GIT_CEILING_DIRECTORIES="$ceiling" git -C "$src" apply -p1 "$p"
 	done
 
-	CFLAGS="$device_cflags" make -C "$src" platform=arm64 \
+	if [ "${CORE_TARGET:-}" = a30 ]; then a30_check; fi
+	# shellcheck disable=SC2086
+	CFLAGS="$device_cflags" make -C "$src" platform="$platform" $a30_make \
 		GIT_VERSION="\"$(printf %s "$commit" | cut -c1-7)\"" \
 		-j"$(getconf _NPROCESSORS_ONLN)"
 
