@@ -13,8 +13,9 @@
 # the carts it is asked to into Games/PICO8. MENU held a second leaves it, POWER held two
 # switches the handheld off and SELECT with up or down steps the panel's light, as in DSperate;
 # closing the lid or a tap of POWER suspends it until the lid opens or POWER is pressed again
-# (omega-zero --volume-keys --menu-quits --power-off --suspends); the volume keys step the sound
-# card to the loudness the frontend plays at.
+# (omega-zero --volume-keys --menu-quits --power-off --suspends); the volume keys step its sound
+# in software, as the frontend's, the sound card left at its top: the helper writes the level to
+# a file (--volume-file) and the shim scales PICO-8's sound by it.
 SD="${OMEGA_ROOT:-/mnt/sdcard}"
 SYS="$SD/System"
 DIR="$SYS/pico8"
@@ -25,7 +26,6 @@ RELEASE="${AGS_BASEOS_RELEASE:-/etc/baseos-release}"
 LOADER="${AGS_LOADER:-/lib/ld-linux-aarch64.so.1}"
 FB="${AGS_FB:-/sys/class/graphics/fb0}"
 NET_WAIT_S="${AGS_PICO8_NET_WAIT_S:-15}"
-AMIXER="${AGS_AMIXER:-amixer}"
 
 log() {
 	echo "pico8: $*"
@@ -80,10 +80,9 @@ export SDL_VIDEODRIVER=mali
 export LD_LIBRARY_PATH="$SYS/ports/lib:/usr/lib:/usr/lib/aarch64-linux-gnu"
 export PATH="$DIR/bin:$PATH"
 # By position, as spruceOS gives PICO-8 the pad: B, the lower button, is PICO-8's O and A its X,
-# as Z and X lie on a keyboard. The triggers are O and X too: R1 and L2 X, R2 and L1 O
-export SDL_GAMECONTROLLERCONFIG="$(pad_map_positional "$(pad_layout "$target")" | sed \
-	-e 's/leftshoulder:\(b[0-9]*\)/a:\1/' -e 's/rightshoulder:\(b[0-9]*\)/b:\1/' \
-	-e 's/lefttrigger:\(b[0-9]*\)/b:\1/' -e 's/righttrigger:\(b[0-9]*\)/a:\1/')"
+# as Z and X lie on a keyboard. The shoulders and triggers are O and X too, L1 and R2 O, R1 and
+# L2 X, as the shim gives them: SDL cannot map two of the pad's buttons to one of PICO-8's
+export SDL_GAMECONTROLLERCONFIG="$(pad_map_positional "$(pad_layout "$target")")"
 
 case "$cart" in
 *.splore)
@@ -113,22 +112,24 @@ if [ "$(sed -n 's/^blue_filter=//p' "$state" 2>/dev/null)" = 1 ]; then
 	blue="18 6 $offset 256 225 191"
 fi
 
-hw_volume="$($AMIXER sget 'lineout volume' 2>/dev/null | sed -n 's/.*: Playback \([0-9][0-9]*\) .*/\1/p' | head -n 1)"
+# the level PICO-8 plays at, 0 to 100, written by the volume keys and read by the shim
+volume="$RUN/omega-pico8-volume"
+rm -f "$volume"
 
 # the shim under PICO-8 alone, not under what it runs
 shim=
 [ -f "$DIR/libsdl_sensor_shim.so" ] && shim="$DIR/libsdl_sensor_shim.so"
 cd "$HOME" || exit 2
-PICO8_BLUE_FILTER="$blue" LD_PRELOAD="$shim" "$bin" -width "$width" -height "$height" -root_path "$GAMES/" "$@" &
+PICO8_BLUE_FILTER="$blue" PICO8_VOLUME_FILE="$volume" LD_PRELOAD="$shim" "$bin" -width "$width" -height "$height" -root_path "$GAMES/" "$@" &
 game=$!
 # the volume keys while it plays, the light, MENU held to end it, POWER held to switch off
 # (launch_frontend.sh does, finding the file), and the lid or a tap of POWER to suspend it
 $LOADER "$SYS/emellie-slot" --volume-keys "$SD" --menu-quits "$game" --power-off "$RUN/omega-power-off" \
-	--suspends "$game" &
+	--suspends "$game" --volume-file "$volume" &
 keys=$!
 wait "$game"
 status=$?
 kill "$keys" 2>/dev/null
-[ -n "$hw_volume" ] && $AMIXER -q sset 'lineout volume' "$hw_volume" > /dev/null 2>&1
+rm -f "$volume"
 sync
 exit "$status"

@@ -812,7 +812,8 @@ tasks:
   vendor:pico8:
     desc: >-
       Build the shim System/pico8.sh preloads under PICO-8, which keeps it from asking the mali
-      SDL2 for the sensors it was built without and lays the blue light filter over its picture
+      SDL2 for the sensors it was built without, lays the blue light filter over its picture and
+      makes the shoulders and triggers its O and X
       (cores/pico8/sdl-sensor-shim.c)
     sources:
       - cores/pico8/sdl-sensor-shim.c
@@ -872,19 +873,68 @@ tasks:
             exit $status'
         fi
 
+  device:cross:
+    desc: >-
+      Run cargo CMD for the H700, cross-compiled natively in an amd64 container rather than run
+      under qemu in an arm64 one, which is several times slower. The container is
+      emellie-cross:bullseye, rust:1-bullseye with the aarch64 cross gcc, built once here; it keeps
+      its toolchain and crates in two docker volumes of its own and its output in target-cross,
+      where cargo puts it under aarch64-unknown-linux-gnu/. On an aarch64 Linux host CMD runs
+      as is, into target-device
+    internal: true
+    requires:
+      vars: [CMD]
+    cmds:
+      - |
+        set -eu
+        # ScreenScraper's developer key, from SS_ENV unless already exported
+        if [ -z "${OMEGA_SS_DEVID:-}" ] && [ -f "{{.SS_ENV}}" ]; then
+          set -a; . "{{.SS_ENV}}"; set +a
+        fi
+        if [ "$(uname -s)-$(uname -m)" = "Linux-aarch64" ]; then
+          CARGO_TARGET_DIR=target-device sh -c '{{.CMD}}'
+          exit 0
+        fi
+        if ! docker image inspect emellie-cross:bullseye >/dev/null 2>&1; then
+          printf '%s\n' 'FROM rust:1-bullseye' 'COPY apt.sh /apt.sh' \
+            'RUN sh /apt.sh gcc-aarch64-linux-gnu libc6-dev-arm64-cross' |
+            docker build --platform linux/amd64 -t emellie-cross:bullseye -f - cores/dsperate
+        fi
+        docker run --rm --platform linux/amd64 -e OMEGA_SS_DEVID -e OMEGA_SS_DEVPASSWORD \
+          -e HOST_ID="$(id -u):$(id -g)" \
+          -e CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu -e CARGO_TARGET_DIR=target-cross \
+          -e CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+          -e CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
+          -e AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar \
+          -v emellie-cross-rustup:/usr/local/rustup -v emellie-cross-cargo:/usr/local/cargo/registry \
+          -v "$PWD":/src -w /src emellie-cross:bullseye sh -c '
+          rustup target add aarch64-unknown-linux-gnu >/dev/null 2>&1 &&
+          {{.CMD}}
+          status=$?
+          find /src -xdev -user 0 -exec chown "$HOST_ID" {} + 2>/dev/null
+          exit $status'
+
   build:device:
     desc: >-
-      Build for the H700, in an arm64 container unless this is already one. PROFILE=device-dev
+      Build for the H700, cross-compiled from an amd64 container unless this is an aarch64 Linux
+      host already, and leave it at target-device/PROFILE/emellie-slot. PROFILE=device-dev
       skips the release build's whole-program optimisation, for a build in seconds while trying
       a change on the console
     vars:
       PROFILE: '{{.PROFILE | default "device"}}'
     cmds:
-      - task: device:sh
+      - task: device:cross
         vars:
-          CMD: >-
-            cargo build --profile {{.PROFILE}} --target-dir target-device
-            -p omega-zero --no-default-features --features device
+          CMD: cargo build --profile {{.PROFILE}} -p omega-zero --no-default-features --features device
+      - |
+        set -eu
+        out=target-cross/aarch64-unknown-linux-gnu/{{.PROFILE}}/emellie-slot
+        if [ "$(uname -s)-$(uname -m)" != "Linux-aarch64" ]; then
+          mkdir -p target-device/{{.PROFILE}}
+          # replaced, not written through: cargo hard-links its own copy there
+          rm -f target-device/{{.PROFILE}}/emellie-slot
+          cp "$out" target-device/{{.PROFILE}}/emellie-slot
+        fi
       - file target-device/{{.PROFILE}}/emellie-slot | grep -q aarch64
       - 'echo "built target-device/{{.PROFILE}}/emellie-slot"'
 
@@ -1373,4 +1423,4 @@ tasks:
     desc: Remove build output and dist
     cmds:
       - cargo clean
-      - rm -rf dist dist-device target-device
+      - rm -rf dist dist-device target-device target-cross

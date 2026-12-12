@@ -61,10 +61,9 @@ setup() {
 		--volume-keys) echo "$*" >> "$TMP/volume.log"; exec sleep 30 ;;
 		esac
 	SH
-	# amixer: the sound card's volume at 25 to start with, every change noted
+	# amixer: every change of the sound card noted
 	cat > "$TMP/amixer" <<-'SH'
 		#!/bin/sh
-		[ "$1" = sget ] && { echo "  Mono: Playback 25 [80%]"; exit 0; }
 		echo "$*" >> "$TMP/amixer.log"
 	SH
 	chmod +x "$TMP/amixer"
@@ -112,8 +111,8 @@ grep -q "^$CARD|INSTALLING PORTMASTER" "$TMP/progress.log" || fail "no progress 
 grep -q '100%' "$TMP/progress.log" || fail "7-Zip's progress did not reach the screen: [$(cat "$TMP/progress.log")]"
 grep -qx -- "--volume-keys $CARD --suspends [0-9][0-9]*" "$TMP/volume.log" \
 	|| fail "the volume keys and the lid were not listened to over the port: [$(cat "$TMP/volume.log")]"
-[ "$(cat "$TMP/amixer.log")" = "-q sset lineout volume 25" ] \
-	|| fail "the sound card's volume was not given back: [$(cat "$TMP/amixer.log" 2>/dev/null)]"
+[ "$(cat "$TMP/amixer.log")" = "-q sset lineout volume 100%" ] \
+	|| fail "the sound card was not put back at its top: [$(cat "$TMP/amixer.log" 2>/dev/null)]"
 [ ! -f "$PM/pylibs.zip" ] || fail "a stale pylibs.zip was left to unpack over the bundle"
 [ -x "$TMP/bin/bash" ] || fail "bash was not put in"
 RC="$CARD/Saves/PORTS/.asoundrc"

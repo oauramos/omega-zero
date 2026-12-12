@@ -48,7 +48,7 @@ release() {
 }
 
 launch() {
-	TMP="$TMP" OMEGA_ROOT="$TMP/card" AGS_RUN="$TMP/run" AGS_LOADER=sh AGS_POWEROFF=true \
+	TMP="$TMP" OMEGA_ROOT="$TMP/card" AGS_RUN="$TMP/run" AGS_LOADER=sh AGS_POWEROFF=true AGS_AMIXER=true \
 		AGS_UPDATE_TRIAL_S="${TRIAL_S:-30}" sh "$TMP/card/System/launch_frontend.sh" || true
 }
 

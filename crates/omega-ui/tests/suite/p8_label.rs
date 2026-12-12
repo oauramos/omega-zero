@@ -1,5 +1,5 @@
-//! A PICO-8 cart's face: its label, pixel art, scaled to the nearest pixel and kept sharp, cut
-//! afresh into a folder of its own, and never shrunk; a game with no label the cart whole, its
+//! A PICO-8 cart's face: its label, pixel art, the whole face, none of it cropped, scaled to the
+//! nearest pixel and kept sharp, cut afresh into a folder of its own, and never shrunk; a game with no label the cart whole, its
 //! title in the window only.
 
 use std::path::Path;
@@ -59,7 +59,10 @@ fn a_pico8_label_is_scaled_to_the_nearest_pixel_with_nothing_between_its_colours
         .find(|c| c.platform == Platform::Pico8)
         .expect("the cart");
     assert!(cut_label(cart));
-    assert!(d.path().join("Labels/PICO8/.cut-sharp/Sharp.png").is_file());
+    assert!(d
+        .path()
+        .join("Labels/PICO8/.cut-whole-sharp/Sharp.png")
+        .is_file());
     assert!(!d.path().join("Labels/PICO8/.cut/Sharp.png").exists());
 
     let blended = cart_face(cart)
@@ -69,6 +72,43 @@ fn a_pico8_label_is_scaled_to_the_nearest_pixel_with_nothing_between_its_colours
         .filter(|px| px[..3] != BLACK && px[..3] != WHITE)
         .count();
     assert_eq!(blended, 0, "pixels blended between the label's colours");
+}
+
+#[test]
+fn a_label_the_carts_own_size_is_the_whole_face_each_pixel_a_two_by_two_block() {
+    let d = card();
+    std::fs::write(
+        d.path().join("Games/PICO8/Whole.p8.png"),
+        b"pico-8 cartridge",
+    )
+    .unwrap();
+    // each pixel its own colour, so any pixel cropped, moved or blended shows
+    let px = |x: u32, y: u32| [x as u8, y as u8, (x * 7 + y * 3) as u8, 255];
+    write_png(&d.path().join("Labels/PICO8/Whole.p8.png"), 160, 205, px);
+    let carts = scan(d.path()).unwrap();
+    let cart = carts
+        .iter()
+        .find(|c| c.platform == Platform::Pico8)
+        .expect("the cart");
+    let face = cart_face(cart);
+    assert_eq!((face.w, face.h), (320, 410));
+    let mut wrong = 0;
+    for y in 0..face.h {
+        for x in 0..face.w {
+            let got = &face.rgba[((y * face.w + x) * 4) as usize..][..4];
+            // the cart's cut corners are clear; the rest is the label's pixel under it
+            if got[3] == 255 && got[..3] != px(x / 2, y / 2)[..3] {
+                wrong += 1;
+            }
+        }
+    }
+    assert_eq!(wrong, 0, "pixels not the label's own at twice its size");
+    // its edges are there: nothing of it cut off
+    let at = |x: u32, y: u32| face.rgba[((y * face.w + x) * 4) as usize + 3];
+    assert_eq!(at(160, 0), 255);
+    assert_eq!(at(160, 409), 255);
+    assert_eq!(at(0, 205), 255);
+    assert_eq!(at(319, 205), 255);
 }
 
 #[test]

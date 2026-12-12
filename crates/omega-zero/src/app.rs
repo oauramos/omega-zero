@@ -448,6 +448,10 @@ pub struct App {
     /// back in, nor came back from one played in its own emulator.
     pub(crate) update_check_due: bool,
     pub(crate) update_panel: Option<Lone>,
+    /// BaseOS's own releases, looked for and fetched from the Update screen.
+    pub(crate) base_updates: crate::baseos_update::BaseUpdates,
+    /// The Update screen's row: Emellie Slot's (0) or BaseOS's (1).
+    pub(crate) update_row: usize,
     pub(crate) cheevos_panel: Option<Lone>,
     /// The RetroAchievements account as the card has it, for Settings.
     pub(crate) cheevos_account: omega_cheevos::config::Account,
@@ -509,6 +513,8 @@ impl App {
             updates: crate::update::Updates::new(Box::new(crate::update::NoUpdates)),
             update_check_due: false,
             update_panel: None,
+            base_updates: crate::baseos_update::BaseUpdates::none(),
+            update_row: 0,
             cheevos_panel: None,
             cheevos_account: omega_cheevos::config::Account::default(),
             stale_faces: Vec::new(),
@@ -630,6 +636,7 @@ impl App {
         app.bluetooth.start(app.state.bluetooth);
         app.labels = Labels::new(label_jobs(root), Account::load(root));
         app.updates = crate::update::Updates::new(crate::update::update_jobs(root));
+        app.base_updates = crate::baseos_update::base_updates(root);
         app.cheevos_account = omega_cheevos::config::account(root);
         if let Some(fell) = persist::take_starting(root) {
             eprintln!("omega-zero: {fell} took omega-zero down as it started; it is not resumed");
@@ -1709,6 +1716,19 @@ impl App {
 
     pub fn updates(&self) -> &crate::update::Updates {
         &self.updates
+    }
+
+    /// Hands BaseOS's updates to `jobs`, `installed` the BaseOS taken as running.
+    pub fn set_base_update_jobs(
+        &mut self,
+        jobs: Box<dyn crate::baseos_update::BaseJobs>,
+        installed: crate::baseos_update::Installed,
+    ) {
+        self.base_updates = crate::baseos_update::BaseUpdates::new(jobs, Some(installed));
+    }
+
+    pub fn base_updates(&self) -> &crate::baseos_update::BaseUpdates {
+        &self.base_updates
     }
 
     pub fn update_check_due(&self) -> bool {

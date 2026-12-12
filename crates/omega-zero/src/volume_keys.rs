@@ -8,14 +8,16 @@
 //! that has none of the handheld's own keys: PICO-8, process PID. With MENU held a second the
 //! helper ends it, and itself, as MENU held leaves DSperate; with POWER held two seconds it writes
 //! FILE and ends it, and launch_frontend.sh switches the handheld off, as after DSperate; SELECT
-//! with up or down steps the panel's light through `System/brightness.sh`, as in DSperate. The
-//! volume keys step the sound card to the loudness omega-zero plays that level at (its gain, the
-//! level's square, in the card's 1.5 dB steps), where for a port they step it by percent.
+//! with up or down steps the panel's light through `System/brightness.sh`, as in DSperate. With
+//! `--volume-file FILE`, as pico8.sh runs it, the volume keys never touch the sound card, which
+//! stays at its top: the level, 0 to 100, is written to FILE, and pico8.sh's shim scales PICO-8's
+//! sound by it as omega-zero scales its own (the level's square). For a port they step the card
+//! by percent.
 //!
 //! With `--suspends PID`, as pico8.sh and ports.sh run it, closing the lid or a quick tap of
 //! POWER suspends the game, as the frontend dozes: process PID and every process under it are
-//! stopped, the sound card muted (a stopped game would leave it playing its last sound over and
-//! over) and the panel darkened; opening the lid or pressing POWER wakes it, the light and the
+//! stopped, its sound muted (a stopped game would leave it playing its last sound over and
+//! over): the card's for a port, the shim's level for PICO-8; and the panel darkened; opening the lid or pressing POWER wakes it, the light and the
 //! volume back as they are kept. The lid is the switch the pad's nodes report it on, or the SP's
 //! hinge, polled as the frontend polls it.
 
@@ -48,9 +50,17 @@ pub const POWER_HOLD: Duration = Duration::from_secs(2);
 /// How often the SP's hinge is read, as the frontend reads it.
 const LID_POLL: Duration = Duration::from_millis(150);
 
-/// The highest step of the sound card's own volume, 1.5 dB apart, the highest none down.
-pub const LINEOUT_TOP: u8 = 31;
-const LINEOUT_STEP_DB: f32 = 1.5;
+/// How long a suspend waits, with `--volume-file`, for the shim to hear the level go to 0
+/// before the game is stopped: the shim reads the file every 40 ms of sound.
+const SOFT_MUTE_WAIT: Duration = Duration::from_millis(120);
+
+/// Where a level goes: the sound card's own volume, by percent, for a port; a file a game's
+/// shim reads, the card left alone, with `--volume-file`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Output {
+    Card,
+    File(PathBuf),
+}
 
 /// The game the helper looks after, `--menu-quits PID`, and the file it writes, `--power-off
 /// FILE`, when POWER held ends the game to switch the handheld off.
@@ -106,36 +116,27 @@ fn headphones() -> bool {
     std::fs::read_to_string(GPIO).is_ok_and(|g| omega_power::headphones_in(&g))
 }
 
-/// The sound card's step that plays as loud as omega-zero plays `level` with the card at its
-/// top: omega-zero's gain, the level's square, in the card's steps. None at 0, the lowest above.
-pub fn lineout_step(level: u8) -> u8 {
-    if level == 0 {
-        return 0;
+/// Puts the sound at `level`: the card's volume at `level` percent, or the level written to the
+/// shim's file. What was set, for the log.
+fn apply(level: u8, out: &Output) -> String {
+    match out {
+        Output::Card => {
+            let value = format!("{level}%");
+            let set = Command::new("amixer")
+                .args(["-q", "sset", CONTROL, &value])
+                .status();
+            if !set.is_ok_and(|s| s.success()) {
+                eprintln!("omega-zero: volume keys: amixer could not set {CONTROL} to {value}");
+            }
+            format!("{CONTROL} {value}")
+        }
+        Output::File(file) => {
+            if let Err(e) = std::fs::write(file, format!("{level}\n")) {
+                eprintln!("omega-zero: volume keys: {}: {e}", file.display());
+            }
+            format!("software {level}")
+        }
     }
-    let db = 20.0 * crate::audio::volume::gain(level).log10();
-    (LINEOUT_TOP as f32 + db / LINEOUT_STEP_DB)
-        .round()
-        .clamp(1.0, LINEOUT_TOP as f32) as u8
-}
-
-/// What `level` sets the card's volume to: its step, as loud as omega-zero, with a game; a
-/// percentage of the card's range for a port.
-fn setting(level: u8, loudness: bool) -> String {
-    match loudness {
-        true => lineout_step(level).to_string(),
-        false => format!("{level}%"),
-    }
-}
-
-fn apply(level: u8, loudness: bool) -> String {
-    let value = setting(level, loudness);
-    let set = Command::new("amixer")
-        .args(["-q", "sset", CONTROL, &value])
-        .status();
-    if !set.is_ok_and(|s| s.success()) {
-        eprintln!("omega-zero: volume keys: amixer could not set {CONTROL} to {value}");
-    }
-    value
 }
 
 /// The panel's light a step up or down, as SELECT with up or down steps it in DSperate.
@@ -220,26 +221,27 @@ fn light(root: &Path, on: bool) {
 
 /// Suspends the game, process `pid` and all under it: the sound muted, the panel dark, the
 /// processes stopped. The processes it stopped.
-fn suspend(root: &Path, pid: u32, why: &str) -> Vec<u32> {
+fn suspend(root: &Path, pid: u32, out: &Output, why: &str) -> Vec<u32> {
     let pids = family(pid, &processes(), std::process::id());
-    let _ = Command::new("amixer")
-        .args(["-q", "sset", CONTROL, "0"])
-        .status();
+    apply(0, out);
+    if matches!(out, Output::File(_)) {
+        std::thread::sleep(SOFT_MUTE_WAIT);
+    }
     light(root, false);
     signal("STOP", &pids);
     eprintln!("omega-zero: volume keys: {why}, suspended {pids:?}");
     pids
 }
 
-/// Wakes the processes `suspend` stopped, children first, the panel lit and the sound card back
-/// at `level`.
-fn wake(root: &Path, pids: &[u32], level: u8, loudness: bool, why: &str) {
+/// Wakes the processes `suspend` stopped, children first, the panel lit and the sound back at
+/// `level`.
+fn wake(root: &Path, pids: &[u32], level: u8, out: &Output, why: &str) {
     let mut order = pids.to_vec();
     order.reverse();
     signal("CONT", &order);
     light(root, true);
-    let value = apply(level, loudness);
-    eprintln!("omega-zero: volume keys: {why}, woke {pids:?}, {CONTROL} {value}");
+    let value = apply(level, out);
+    eprintln!("omega-zero: volume keys: {why}, woke {pids:?}, {value}");
 }
 
 /// The SP's hinge, read every [`LID_POLL`]: the lid shut or opened, as it changes.
@@ -267,16 +269,15 @@ fn watch_hinge(hinge: PathBuf, keys: mpsc::Sender<Key>) {
 /// The volume keys until killed; with `game`, until MENU is held [`MENU_HOLD`] or POWER
 /// [`POWER_HOLD`], which end the game too; with `suspends`, the lid and a tap of POWER suspend
 /// and wake that process and all under it.
-pub fn run(root: &Path, game: Option<Game>, suspends: Option<u32>) {
+pub fn run(root: &Path, game: Option<Game>, suspends: Option<u32>, out: Output) {
     let mut state = read_app_state(root);
-    let loudness = game.is_some();
     let mut level = level_of(&state, headphones());
     let sys = Path::new("/sys/class/input");
     let mut nodes = pick_devices(Path::new("/dev/input"), sys);
-    // a pad mirroring the keys (the Miyoo A30's MIYOO Pad1) would press each key twice
+    // a pad mirroring the keys (spruceOS's MIYOO Pad1 on the Miyoo A30) would press each key twice
     nodes.retain(|node| !is_mirror(sys, node));
-    let value = apply(level, loudness);
-    eprintln!("omega-zero: volume keys: {CONTROL} {value} (level {level}), listening on {nodes:?}");
+    let value = apply(level, &out);
+    eprintln!("omega-zero: volume keys: {value} (level {level}), listening on {nodes:?}");
     let (keys, pressed) = mpsc::channel();
     if suspends.is_some() {
         if let Some(hinge) = crate::input::find_hall(Path::new(crate::input::PSY)) {
@@ -391,7 +392,7 @@ pub fn run(root: &Path, game: Option<Game>, suspends: Option<u32>) {
                 }
                 _ => continue,
             };
-            wake(root, pids, level, loudness, why);
+            wake(root, pids, level, &out, why);
             asleep = None;
             continue;
         }
@@ -400,7 +401,7 @@ pub fn run(root: &Path, game: Option<Game>, suspends: Option<u32>) {
                 if let (true, Some(pid)) = (shut, suspends) {
                     menu_down = None;
                     power_down = None;
-                    asleep = Some(suspend(root, pid, "lid shut"));
+                    asleep = Some(suspend(root, pid, &out, "lid shut"));
                 }
                 continue;
             }
@@ -423,7 +424,7 @@ pub fn run(root: &Path, game: Option<Game>, suspends: Option<u32>) {
                 }
                 if let (true, Some(pid)) = (tapped, suspends) {
                     menu_down = None;
-                    asleep = Some(suspend(root, pid, "POWER tapped"));
+                    asleep = Some(suspend(root, pid, &out, "POWER tapped"));
                 }
                 continue;
             }
@@ -441,9 +442,9 @@ pub fn run(root: &Path, game: Option<Game>, suspends: Option<u32>) {
         };
         let phones = headphones();
         level = stepped(level_of(&state, phones), key);
-        let value = apply(level, loudness);
+        let value = apply(level, &out);
         eprintln!(
-            "omega-zero: volume keys: {key:?} -> level {level}, {CONTROL} {value} ({})",
+            "omega-zero: volume keys: {key:?} -> level {level}, {value} ({})",
             if phones { "headphones" } else { "speaker" }
         );
         set_level(&mut state, phones, level);
@@ -480,18 +481,17 @@ mod tests {
         assert_eq!(level_of(&state, true), 20);
     }
 
-    /// With a game, a level plays as loud as omega-zero plays it with the card at its top: full
-    /// at 100, about 9 dB down at 60, the card's lowest step at the lowest level, none at 0.
+    /// With `--volume-file`, a level is written for the shim and the card is left alone.
     #[test]
-    fn a_games_level_is_as_loud_as_omega_zeros() {
-        assert_eq!(lineout_step(100), LINEOUT_TOP);
-        assert_eq!(lineout_step(60), 25);
-        assert_eq!(lineout_step(5), 1);
-        assert_eq!(lineout_step(0), 0);
-        let steps: Vec<u8> = (0..=100).step_by(5).map(lineout_step).collect();
-        assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
-        assert_eq!(setting(60, true), "25");
-        assert_eq!(setting(60, false), "60%");
+    fn a_software_level_is_written_to_the_file() {
+        let dir = std::env::temp_dir().join(format!("volume-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("level");
+        assert_eq!(apply(55, &Output::File(file.clone())), "software 55");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "55\n");
+        assert_eq!(apply(0, &Output::File(file.clone())), "software 0");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "0\n");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

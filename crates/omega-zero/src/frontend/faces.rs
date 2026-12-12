@@ -10,7 +10,7 @@ pub(crate) fn upload(
     upload_rgba(compositor, held, face.w, face.h, &face.rgba)
 }
 
-pub(crate) fn upload_rgba(
+fn upload_rgba(
     compositor: &mut Compositor,
     held: &mut Option<TexId>,
     w: u32,

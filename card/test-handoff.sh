@@ -34,8 +34,12 @@ omega() {
 	SH
 }
 
+# amixer: every setting of the sound card noted
+printf '#!/bin/sh\necho "$*" >> "$TMP/amixer.log"\n' > "$TMP/amixer"
+chmod +x "$TMP/amixer"
+
 launch() {
-	TMP="$TMP" OMEGA_ROOT="$TMP/card" AGS_RUN="$TMP/run" AGS_LOADER=sh \
+	TMP="$TMP" OMEGA_ROOT="$TMP/card" AGS_RUN="$TMP/run" AGS_LOADER=sh AGS_AMIXER="$TMP/amixer" \
 		AGS_POWEROFF="touch $TMP/poweroff" sh "$TMP/card/System/launch_frontend.sh"
 }
 
@@ -78,8 +82,11 @@ printf '#!/bin/sh\necho "$@" >> "$TMP/ports.log"\nexit 0\n' > "$TMP/card/System/
 printf '#!/bin/sh\necho "$@" >> "$TMP/nds.log"\nexit 0\n' > "$TMP/card/System/nds.sh"
 printf '%s\n' "platform=PORTS\nrom=$TMP/card/Games/PORTS/Cave Story.sh\n" \
 	"platform=NDS\nrom=$TMP/card/Games/NDS/Game (USA).nds\n" > "$TMP/handoffs"
-rm -f "$TMP/omega.log" "$TMP/ports.log" "$TMP/nds.log"
+rm -f "$TMP/omega.log" "$TMP/ports.log" "$TMP/nds.log" "$TMP/amixer.log"
 launch || fail "launch_frontend.sh failed over a port"
+# the sound card at its top before each start of the frontend: the boot, after the port, the DS
+[ "$(grep -cx "\-q sset lineout volume 100%" "$TMP/amixer.log")" = 3 ] \
+	|| fail "the sound card was not put at its top before each start: [$(cat "$TMP/amixer.log" 2>/dev/null)]"
 [ "$(cat "$TMP/ports.log")" = "$TMP/card/Games/PORTS/Cave Story.sh" ] \
 	|| fail "ports.sh was not run with the port: [$(cat "$TMP/ports.log" 2>/dev/null)]"
 [ "$(cat "$TMP/nds.log")" = "$TMP/card/Games/NDS/Game (USA).nds" ] \

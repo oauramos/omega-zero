@@ -699,3 +699,303 @@ fn b_on_update_goes_back_to_about() {
     r.press(Btn::B);
     assert!(matches!(r.a.phase(), Phase::About), "{:?}", r.a.phase());
 }
+
+// BaseOS's own updates, on the same screen
+
+use omega_zero::baseos_update::{
+    self as baseos, BaseJob, BaseJobs, BaseNews, BaseRelease, BaseState, BaseVersion, Installed,
+};
+use omega_zero::screens::update::BASE_ACTION_ROW;
+
+fn bv(text: &str) -> BaseVersion {
+    BaseVersion::parse(text).unwrap()
+}
+
+#[test]
+fn a_baseos_version_is_v_and_three_numbers_a_pre_release_older_than_its_number() {
+    assert_eq!(bv("v1.5.5").shown(), "1.5.5");
+    assert_eq!(bv("1.5.5").tag(), "v1.5.5");
+    assert_eq!(bv("1.2.0-beta.1").shown(), "1.2.0-beta.1");
+    assert_eq!(BaseVersion::parse("1.5"), None);
+    assert_eq!(BaseVersion::parse("es-1.5.5"), None);
+    assert!(bv("1.5.5").newer_than(&bv("1.4.0")));
+    assert!(bv("1.10.0").newer_than(&bv("1.9.9")));
+    assert!(bv("1.2.0").newer_than(&bv("1.2.0-beta.1")));
+    assert!(bv("1.2.0-beta.1").newer_than(&bv("1.1.9")));
+    assert!(!bv("1.5.5").newer_than(&bv("1.5.5")));
+    assert!(!bv("1.4.0").newer_than(&bv("1.5.5")));
+}
+
+const BASE_REPLY: &str = r#"{
+  "tag_name": "v1.5.5",
+  "assets": [
+    {"name": "baseos-rg35xxsp-1.5.5.bosupd", "size": 111,
+     "browser_download_url": "https://example.com/sp.bosupd",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {"name": "baseos-rgcubexx-1.5.5.img.zip", "size": 5,
+     "browser_download_url": "https://example.com/cube.img.zip"},
+    {"name": "baseos-rgcubexx-1.5.5.bosupd", "size": 222,
+     "browser_download_url": "https://example.com/cube.bosupd"},
+    {"name": "SHA256SUMS", "size": 9,
+     "browser_download_url": "https://example.com/SHA256SUMS"}
+  ]
+}"#;
+
+#[test]
+fn the_latest_baseos_release_is_read_for_this_handhelds_bosupd() {
+    let r = baseos::parse_release(BASE_REPLY, "rgcubexx").unwrap();
+    assert_eq!(r.version, bv("1.5.5"));
+    assert_eq!(r.name, "baseos-rgcubexx-1.5.5.bosupd");
+    assert_eq!(r.url, "https://example.com/cube.bosupd");
+    assert_eq!(r.size, 222);
+    assert_eq!(r.sums_url, "https://example.com/SHA256SUMS");
+    assert_eq!(r.digest, None);
+    let sp = baseos::parse_release(BASE_REPLY, "rg35xxsp").unwrap();
+    assert_eq!(sp.digest.as_deref(), Some(&"a".repeat(64)[..]));
+    assert_eq!(
+        baseos::parse_release(BASE_REPLY, "rg35xx"),
+        None,
+        "rg35xx is not rg35xxsp"
+    );
+}
+
+#[test]
+fn the_releases_page_names_the_baseos_tag_and_its_files_follow_from_it() {
+    let page = format!(
+        r#"<a href="/{}/releases/tag/v1.5.5">v1.5.5</a>"#,
+        baseos::REPO
+    );
+    let r = baseos::parse_release_page(&page, "rgsp").unwrap();
+    assert_eq!(r.name, "baseos-rgsp-1.5.5.bosupd");
+    assert_eq!(
+        r.url,
+        format!(
+            "https://github.com/{}/releases/download/v1.5.5/baseos-rgsp-1.5.5.bosupd",
+            baseos::REPO
+        )
+    );
+    assert!(r.sums_url.ends_with("/v1.5.5/SHA256SUMS"));
+}
+
+#[test]
+fn a_check_the_api_turns_away_reads_the_baseos_releases_page() {
+    let page = format!(r#"<a href="/{}/releases/tag/v1.6.0">"#, baseos::REPO);
+    let mut gh = Answers(vec![
+        (baseos::latest_url(), 403, "rate limited".into()),
+        (baseos::latest_page_url(), 200, page),
+    ]);
+    let r = baseos::check(&mut gh, "rgcubexx").unwrap();
+    assert_eq!(r.version, bv("1.6.0"));
+    let mut down = Answers(Vec::new());
+    assert_eq!(baseos::check(&mut down, "rgcubexx"), Err(Fail::Unreachable));
+}
+
+#[test]
+fn sha256sums_gives_each_file_its_sum() {
+    let sums = format!(
+        "{}  baseos-rgsp-1.5.5.bosupd\n{} *baseos-rgcubexx-1.5.5.bosupd\n",
+        "1".repeat(64),
+        "2".repeat(64)
+    );
+    assert_eq!(
+        baseos::sum_for(&sums, "baseos-rgcubexx-1.5.5.bosupd"),
+        Some("2".repeat(64))
+    );
+    assert_eq!(baseos::sum_for(&sums, "baseos-rg28xx-1.5.5.bosupd"), None);
+}
+
+/// curl as a copy of a file on disk.
+struct CopyDown(std::path::PathBuf);
+
+impl Tools for CopyDown {
+    fn download(&mut self, _url: &str, to: &Path) -> std::io::Result<Child> {
+        Command::new("cp").arg(&self.0).arg(to).spawn()
+    }
+
+    fn unpack(&mut self, _zip: &Path, _into: &Path) -> bool {
+        false
+    }
+}
+
+fn base_fetch(sums: Option<String>, digest: Option<String>) -> (TempDir, Result<(), Fail>) {
+    let d = tempfile::tempdir().unwrap();
+    let served = d.path().join("served.bosupd");
+    std::fs::write(&served, b"pretend this is a payload").unwrap();
+    std::fs::create_dir_all(d.path().join("card")).unwrap();
+    let release = BaseRelease {
+        version: bv("1.5.5"),
+        name: "baseos-rgcubexx-1.5.5.bosupd".into(),
+        url: "https://example.com/cube.bosupd".into(),
+        size: 0,
+        sums_url: "https://example.com/SHA256SUMS".into(),
+        digest,
+    };
+    let mut gh = Answers(
+        sums.map(|s| (release.sums_url.clone(), 200, s))
+            .into_iter()
+            .collect(),
+    );
+    let result = baseos::fetch(
+        &d.path().join("card"),
+        &release,
+        &mut gh,
+        &mut CopyDown(served),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    (d, result)
+}
+
+fn card_files(d: &TempDir) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(d.path().join("card"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_baseos_update_checked_against_sha256sums_lands_at_the_cards_top() {
+    let mut sha = Sha256::default();
+    sha.update(b"pretend this is a payload");
+    let sum = sha.hex();
+    let (d, result) = base_fetch(Some(format!("{sum}  baseos-rgcubexx-1.5.5.bosupd\n")), None);
+    assert_eq!(result, Ok(()));
+    assert_eq!(card_files(&d), ["baseos-rgcubexx-1.5.5.bosupd"]);
+
+    let (d, result) = base_fetch(None, Some(sum));
+    assert_eq!(result, Ok(()), "GitHub's digest stands in for SHA256SUMS");
+    assert_eq!(card_files(&d), ["baseos-rgcubexx-1.5.5.bosupd"]);
+}
+
+#[test]
+fn a_damaged_or_unchecked_baseos_update_leaves_no_bosupd_behind() {
+    let wrong = format!("{}  baseos-rgcubexx-1.5.5.bosupd\n", "0".repeat(64));
+    let (d, result) = base_fetch(Some(wrong), None);
+    assert_eq!(result, Err(Fail::Corrupt));
+    assert!(card_files(&d).is_empty(), "{:?}", card_files(&d));
+
+    let (d, result) = base_fetch(None, None);
+    assert_eq!(
+        result,
+        Err(Fail::Unreachable),
+        "fetched with no sum to check"
+    );
+    assert!(card_files(&d).is_empty(), "{:?}", card_files(&d));
+}
+
+#[derive(Default)]
+struct BaseGitHubState {
+    asked: Vec<BaseJob>,
+    news: Vec<BaseNews>,
+}
+
+#[derive(Clone, Default)]
+struct BaseGitHub(Arc<Mutex<BaseGitHubState>>);
+
+impl BaseGitHub {
+    fn say(&self, news: BaseNews) {
+        self.0.lock().unwrap().news.push(news);
+    }
+
+    fn asked(&self) -> Vec<BaseJob> {
+        self.0.lock().unwrap().asked.clone()
+    }
+}
+
+impl BaseJobs for BaseGitHub {
+    fn ask(&mut self, job: BaseJob) {
+        self.0.lock().unwrap().asked.push(job);
+    }
+
+    fn news(&mut self) -> Vec<BaseNews> {
+        std::mem::take(&mut self.0.lock().unwrap().news)
+    }
+}
+
+fn base_release(version: &str) -> BaseRelease {
+    BaseRelease {
+        version: bv(version),
+        name: format!("baseos-rgcubexx-{version}.bosupd"),
+        url: "https://example.com/cube.bosupd".into(),
+        size: 200 * 1024 * 1024,
+        sums_url: "https://example.com/SHA256SUMS".into(),
+        digest: None,
+    }
+}
+
+fn on_baseos(r: &mut Rig) -> BaseGitHub {
+    let gh = BaseGitHub::default();
+    r.a.set_base_update_jobs(
+        Box::new(gh.clone()),
+        Installed {
+            target: "rgcubexx".into(),
+            version: bv("1.4.0"),
+        },
+    );
+    gh
+}
+
+#[test]
+fn off_baseos_the_update_screen_has_emellie_slots_rows_alone() {
+    let mut r = Rig::booted(None);
+    r.join_wifi();
+    r.open_update();
+    assert_eq!(r.a.update_view().unwrap().rows.len(), 3);
+}
+
+#[test]
+fn on_baseos_the_update_screen_looks_for_baseos_too_and_down_picks_its_row() {
+    let mut r = Rig::booted(None);
+    let base = on_baseos(&mut r);
+    r.join_wifi();
+    r.open_update();
+    assert_eq!(base.asked(), [BaseJob::Check("rgcubexx".into())]);
+    base.say(BaseNews::Checked(base_release("1.5.5")));
+    r.tick(16);
+    let view = r.a.update_view().unwrap();
+    assert_eq!(view.rows.len(), 6);
+    assert_eq!(
+        view.lit,
+        Some(ACTION_ROW),
+        "Emellie Slot's row is picked first"
+    );
+    r.press(Btn::Down);
+    let view = r.a.update_view().unwrap();
+    assert_eq!(view.lit, Some(BASE_ACTION_ROW));
+    assert!(!view.rows[BASE_ACTION_ROW].dim);
+    assert_eq!(view.status[0], "BaseOS 1.5.5 is out.");
+    r.press(Btn::A);
+    assert!(matches!(base.asked().last(), Some(BaseJob::Fetch(_))));
+    assert!(matches!(
+        r.a.base_updates().state(),
+        BaseState::Downloading { .. }
+    ));
+    r.press(Btn::B);
+    assert!(
+        matches!(r.a.phase(), Phase::Update),
+        "B left a fetch half done"
+    );
+    let view = r.a.update_view().unwrap();
+    assert!(view.rows[ACTION_ROW].dim, "both could come down at once");
+    base.say(BaseNews::Verifying);
+    base.say(BaseNews::Ready(bv("1.5.5")));
+    r.tick(16);
+    assert!(r.a.restarting(), "a fetched BaseOS update does not restart");
+}
+
+#[test]
+fn the_baseos_running_or_newer_is_up_to_date() {
+    let mut r = Rig::booted(None);
+    let base = on_baseos(&mut r);
+    r.join_wifi();
+    r.open_update();
+    base.say(BaseNews::Checked(base_release("1.4.0")));
+    r.tick(16);
+    assert_eq!(r.a.base_updates().state(), &BaseState::UpToDate);
+    r.press(Btn::Up);
+    let view = r.a.update_view().unwrap();
+    assert_eq!(view.lit, Some(BASE_ACTION_ROW));
+    assert_eq!(view.status, ["This is the latest", "BaseOS."]);
+}

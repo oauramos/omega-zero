@@ -771,6 +771,32 @@ fn a_snes_label_suits_the_shell_its_cart_is_drawn_in() {
 }
 
 #[test]
+fn a_nes_label_suits_the_cart_it_is_drawn_in() {
+    let nes = |stem: &str| {
+        Want::cart(&cart(
+            Platform::Nes,
+            stem,
+            PathBuf::from(format!("/nowhere/{stem}.nes")),
+            None,
+        ))
+    };
+    assert_eq!(
+        label_regions(&nes("Mega Man (USA)")),
+        ["us", "wor", "eu", "jp"]
+    );
+    assert_eq!(
+        label_regions(&nes("Mega Man (Europe)")),
+        ["eu", "wor", "us", "jp"]
+    );
+    // the Famicom's cart, for a game from Japan or from nowhere the name says
+    assert_eq!(
+        label_regions(&nes("Rockman (Japan)")),
+        ["jp", "wor", "us", "eu"]
+    );
+    assert_eq!(label_regions(&nes("Rockman")), ["jp", "wor", "us", "eu"]);
+}
+
+#[test]
 fn a_discs_label_is_taken_from_its_serials_region_after_its_name() {
     let disc = |stem: &str, serial: &str| Want {
         code: serial.into(),
@@ -1118,5 +1144,47 @@ fn a_nes_dump_is_asked_about_with_its_ines_header_and_without() {
             (3, Some(crc32(&headed)), headed.len() as u64),
             (3, Some(crc32(&rom)), rom.len() as u64)
         ]
+    );
+}
+
+/// ScreenScraper names the media of one disc of a game on several with its number in brackets,
+/// `media=support-texture(us)[2]`, and curl takes brackets in a URL for a range to expand: the
+/// URL must reach the server as it is, or no disc of such a game ever gets its label.
+#[test]
+fn curl_fetches_a_url_with_brackets_as_it_is() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    use omega_zero::label_sync::{Curl, Http};
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a loopback port");
+    let port = listener.local_addr().expect("its address").port();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("curl to connect");
+        let mut reader = BufReader::new(stream.try_clone().expect("a second handle"));
+        let mut request = String::new();
+        reader.read_line(&mut request).expect("a request line");
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+            line.clear();
+        }
+        let mut stream = stream;
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .expect("to answer");
+        request
+    });
+    let url =
+        format!("http://127.0.0.1:{port}/mediaJeu.php?jeuid=19249&media=support-texture(us)[2]");
+    let got = Curl.get(&url);
+    // curl that refused the URL never connected: let the server go
+    if got.is_none() {
+        let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+    }
+    let request = server.join().expect("the server");
+    assert_eq!(got, Some((200, b"ok".to_vec())));
+    assert!(
+        request.contains("media=support-texture(us)[2]"),
+        "the request was {request:?}"
     );
 }

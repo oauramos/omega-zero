@@ -7,7 +7,7 @@ use omega_ui::UndoFace;
 
 use crate::app::App;
 use crate::face_builder::FaceBuilder;
-use crate::frontend::faces::{upload_nearest, upload_rgba};
+use crate::frontend::faces::upload_nearest;
 
 pub(crate) fn sync_core_picker(
     app: &mut App,
@@ -40,7 +40,13 @@ pub(crate) fn sync_core_picker(
         h: faces.board.h,
     };
     let board_id = upload_nearest(compositor, board, &board_face);
-    let lid_id = upload_rgba(compositor, lid, faces.lid.w, faces.lid.h, &faces.lid.rgba);
+    // the cart's face, as on the shelf: never smoothed
+    let lid_face = UndoFace {
+        rgba: faces.lid.rgba,
+        w: faces.lid.w,
+        h: faces.lid.h,
+    };
+    let lid_id = upload_nearest(compositor, lid, &lid_face);
     app.set_core_board_faces(board_id, lid_id);
     *built = Some(faces.stem);
 }

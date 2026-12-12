@@ -188,19 +188,19 @@ governor="$(cat "$CPU/scaling_governor" 2> /dev/null)"
 echo performance > "$CPU/scaling_governor" 2> /dev/null
 
 # The volume keys, which nothing else hears while a port plays, step the sound card's own volume
-# from omega-zero's level (omega-zero --volume-keys); the control gets back its level after.
+# from omega-zero's level (omega-zero --volume-keys); the card goes back to its top after, where
+# it is whenever no port plays (launch_frontend.sh puts it there too).
 # Closing the lid or a tap of POWER suspends the port, this script and all it runs, until the lid
 # opens or POWER is pressed again (--suspends)
-hw_volume="$($AMIXER sget 'lineout volume' 2> /dev/null | sed -n 's/.*: Playback \([0-9][0-9]*\) .*/\1/p' | head -n 1)"
 $LOADER "$SYS/emellie-slot" --volume-keys "$SD" --suspends $$ &
 volume_keys=$!
 
-# Whatever way this leaves: the keys stopped, the sound card's volume and the governor back.
+# Whatever way this leaves: the keys stopped, the sound card at its top, the governor back.
 # A port that leaves its keyboard behind would have it typing into omega-zero.
 finish() {
 	killall gptokeyb gptokeyb2 > /dev/null 2>&1
 	kill "$volume_keys" 2> /dev/null
-	[ -n "$hw_volume" ] && $AMIXER -q sset 'lineout volume' "$hw_volume" > /dev/null 2>&1
+	$AMIXER -q sset 'lineout volume' 100% > /dev/null 2>&1
 	sync
 	[ -n "$governor" ] && echo "$governor" > "$CPU/scaling_governor" 2> /dev/null
 }

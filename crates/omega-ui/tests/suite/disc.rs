@@ -299,7 +299,7 @@ fn each_discs_label_is_cut_and_the_stack_drawn_from_the_cuts_is_the_one_from_its
 
     assert!(cut_label(cart));
     for name in ["Starfall Saga (USA)", "Starfall Saga (USA) (Disc 2)"] {
-        let cut = d.path().join(format!("Labels/PS1/.cut/{name}.png"));
+        let cut = d.path().join(format!("Labels/PS1/.cut-sharp/{name}.png"));
         assert!(cut.is_file(), "{name} was not cut");
     }
     assert!(!label_uncut(cart), "a disc's scan is still uncut");

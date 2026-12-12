@@ -484,7 +484,8 @@ impl Frontend {
                             compositor.update_texture(id, f.w, f.h, &f.rgba);
                             id
                         }
-                        None => compositor.create_texture(f.w, f.h, &f.rgba),
+                        // a cart's face is pixel art: never smoothed
+                        None => compositor.create_texture_nearest(f.w, f.h, &f.rgba),
                     })
                     .collect();
                 for cart in self.session.app().carts_on_nearest_first(key) {

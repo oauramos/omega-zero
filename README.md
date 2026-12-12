@@ -48,8 +48,10 @@ A card that ran omega-zero keeps its settings: `Config/omega-zero.state` is take
 ## Building
 
 Needs Docker with arm64 emulation (`qemu-user-static-binfmt` on Arch) and
-[Task](https://taskfile.dev) (`go-task`). The build runs in an arm64 Debian bullseye container,
-so nothing else is installed on the host.
+[Task](https://taskfile.dev) (`go-task`), so nothing else is installed on the host. Emellie Slot
+itself is cross-compiled in an amd64 Debian bullseye container with the aarch64 gcc
+(`emellie-cross:bullseye`, made the first time); the cores, each built again only when its pinned
+commit, flags or patches change, are built in an arm64 one under emulation.
 
 ```sh
 go-task dist:device          # the card tree in dist-device/
@@ -76,6 +78,11 @@ Emellie Slot updates itself over Wi-Fi from this repository's releases, tagged `
 - Only `System/` is replaced: games, saves, states, labels and settings stay. The old one is kept
   as `System.old`; a new one that falls over within 30 s of its first start is swapped back out
   (kept as `System.failed`).
+- On BaseOS, UPDATE has BaseOS's own rows below: Up and Down pick Emellie Slot's row or BaseOS's.
+  A looks for the latest BaseOS release for this handheld, then fetches its
+  `baseos-<target>-<version>.bosupd` to the root of the card, checks it against the release's
+  `SHA256SUMS` and restarts; BaseOS installs it as it boots. One update at a time, with the same
+  30% battery or charger.
 
 To publish one: set `version` in `crates/omega-zero/Cargo.toml` to `x.y.z`, commit, and push the
 tag `es-x.y.z`. `.github/workflows/release.yml` builds the card tree on an arm64 runner and

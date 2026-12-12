@@ -334,7 +334,11 @@ pub fn label_regions(want: &Want) -> Vec<&'static str> {
         }
         Platform::Pico8 | Platform::Ports => return out,
         // the regions its file name names, then a world release and the three big ones
-        Platform::Nes | Platform::Md => out.extend(["wor", "us", "eu", "jp"]),
+        Platform::Md => out.extend(["wor", "us", "eu", "jp"]),
+        // a game in the NES cart, from the USA or Europe, as the Mega Drive's; any other is in
+        // the Famicom's, so the Japanese label first
+        Platform::Nes if omega_ui::nes_shaped(&want.stem) => out.extend(["wor", "us", "eu", "jp"]),
+        Platform::Nes => out.extend(["jp", "wor", "us", "eu"]),
         Platform::Snes => {
             let region = omega_store::snes::region(&want.rom, &want.stem);
             out.extend(region.and_then(region_code));
@@ -1008,7 +1012,8 @@ pub trait Http {
 }
 
 /// HTTPS through the curl BaseOS ships, with the URL, which carries both passwords, handed
-/// over on stdin rather than where `ps` would show it.
+/// over on stdin rather than where `ps` would show it. Globbing is off: the media of one disc of
+/// a game on several is `support-texture(us)[2]`, brackets curl would take for a range.
 pub struct Curl;
 
 impl Http for Curl {
@@ -1016,6 +1021,7 @@ impl Http for Curl {
         let mut child = Command::new("curl")
             .args([
                 "-s",
+                "-g",
                 "-L",
                 "-m",
                 "60",

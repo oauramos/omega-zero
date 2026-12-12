@@ -8,7 +8,8 @@ pub const LABELS_SHELL_FILE: &str = "Labels/cart_shell.ini";
 /// The shape a cart is drawn in, where its system has more than one: `auto` leaves it to the
 /// ROM. The Game Boy pak comes notched (the grey and black paks) or rounded (the Game Boy
 /// Color's); the SNES cart comes as the American cart (`ntsc`) or the Super Famicom's (`sfc`),
-/// which Europe's carts share. A shape of another system's is no choice and draws as `auto`.
+/// which Europe's carts share; the NES cart as the grey NES cart (`nes`), America's and Europe's,
+/// or the Famicom's (`fc`). A shape of another system's is no choice and draws as `auto`.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Outline {
     Auto,
@@ -16,6 +17,8 @@ pub enum Outline {
     Rounded,
     Ntsc,
     Sfc,
+    Nes,
+    Fc,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -41,6 +44,8 @@ impl ShellChoice {
             "rounded" => Outline::Rounded,
             "ntsc" => Outline::Ntsc,
             "sfc" => Outline::Sfc,
+            "nes" => Outline::Nes,
+            "fc" => Outline::Fc,
             _ => return None,
         };
         let hex = words.next()?;
@@ -68,6 +73,8 @@ impl ShellChoice {
             Outline::Rounded => "rounded",
             Outline::Ntsc => "ntsc",
             Outline::Sfc => "sfc",
+            Outline::Nes => "nes",
+            Outline::Fc => "fc",
         };
         let finish = match self.finish {
             ShellFinish::Solid => "solid",

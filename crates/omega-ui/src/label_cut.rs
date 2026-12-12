@@ -14,12 +14,15 @@ use omega_store::{Cart, Platform};
 use crate::art;
 use crate::cart::{face_labels, label_scans};
 
-/// The folder beside a system's label scans that their cuts are kept in.
-pub const CUT_DIR: &str = ".cut";
+/// The folder beside a system's label scans that their cuts are kept in. Cuts are scaled to the
+/// nearest pixel, never smoothed; the ones in `.cut` from before were, so those are never drawn
+/// again.
+pub const CUT_DIR: &str = ".cut-sharp";
 
-/// The folder a Mega Drive scan's cut is kept in: its cuts show the whole label, where the ones
-/// in [`CUT_DIR`] from before cut its top and foot off, so those are never drawn again.
-const MD_CUT_DIR: &str = ".cut-whole";
+/// The folder a Mega Drive scan's cut is kept in: its cuts show the whole label, sharp, where
+/// the ones in `.cut` and `.cut-whole` from before cut its top and foot off or were smoothed, so
+/// those are never drawn again.
+const MD_CUT_DIR: &str = ".cut-whole-sharp";
 
 /// Where the cut of the label scan at `scan` is kept.
 pub fn cut_path(scan: &Path) -> Option<PathBuf> {
@@ -35,9 +38,10 @@ fn cut_for(scan: &Path, platform: Platform) -> Option<PathBuf> {
     }
 }
 
-/// The folder a PICO-8 scan's cut is kept in: its cuts are sharp, each of the label's pixels a
-/// block, where the ones in [`CUT_DIR`] from before were smoothed, so those are never drawn again.
-const P8_CUT_DIR: &str = ".cut-sharp";
+/// The folder a PICO-8 scan's cut is kept in: its cuts are the whole label, sharp, each of its
+/// pixels a block, where the ones in `.cut` and `.cut-sharp` from before were smoothed or
+/// cropped, so those are never drawn again.
+const P8_CUT_DIR: &str = ".cut-whole-sharp";
 
 fn cut_in(scan: &Path, dir: &str) -> Option<PathBuf> {
     Some(scan.parent()?.join(dir).join(scan.file_name()?))
@@ -63,16 +67,17 @@ pub(crate) fn label_art(scan: &Path, w: u32, h: u32, platform: Platform) -> Opti
         .or_else(|| cover(scan, w, h, platform))
 }
 
-/// The scan at `scan` covering `w` by `h`: a DS scan of the whole sticker only by the rows of
-/// its art, the card's own band being drawn over it; a Mega Drive scan whole, drawn to the
-/// recess's shape, as its sticker is printed to fill it: covered, its title and foot were cut.
-/// A PICO-8 label, pixel art, is scaled to the nearest pixel, sharp.
+/// The scan at `scan` covering `w` by `h`, every system's scaled to the nearest pixel, never
+/// smoothed, as the carts' pixel art is: a DS scan of the whole sticker only by the rows of its
+/// art, the card's own band being drawn over it; a Mega Drive scan whole, drawn to the recess's
+/// shape, as its sticker is printed to fill it: covered, its title and foot were cut. A PICO-8
+/// label, pixel art, is the whole face, none of it cut off: a label of the cart's own 160 by 205
+/// is each of its pixels a two by two block.
 fn cover(scan: &Path, w: u32, h: u32, platform: Platform) -> Option<Vec<u8>> {
     match platform {
-        Platform::Nds => art::cover_rows(scan, w, h, crate::models::nds::art_rows),
-        Platform::Md => art::stretch(scan, w, h),
-        Platform::Pico8 => art::cover_nearest(scan, w, h),
-        _ => art::cover(scan, w, h),
+        Platform::Nds => art::cover_rows_nearest(scan, w, h, crate::models::nds::art_rows),
+        Platform::Md | Platform::Pico8 => art::stretch_nearest(scan, w, h),
+        _ => art::cover_nearest(scan, w, h),
     }
 }
 
@@ -141,9 +146,9 @@ pub fn keep_size(platform: Platform, sw: u32, sh: u32) -> Option<(u32, u32)> {
     (kw < sw || kh < sh).then_some((kw, kh))
 }
 
-/// Shrinks each of `cart`'s label scans that is bigger than [`keep_size`] says, keeping its time
-/// so the cut made from it stays current. Run after the scan is cut, so the cut is made from the
-/// whole scan. A scan that does not decode, or would come out no smaller, is left as it is.
+/// Shrinks each of `cart`'s label scans that is bigger than [`keep_size`] says, to the nearest
+/// pixel as every label is scaled, keeping its time so the cut made from it stays current. Run
+/// after the scan is cut, so the cut is made from the whole scan. A scan that does not decode, or would come out no smaller, is left as it is.
 /// A PlayStation game's own label, a copy of its first disc's that no face is drawn from when
 /// that disc has its own, is shrunk with them.
 pub fn shrink_label(cart: &Cart) {
@@ -166,7 +171,8 @@ fn shrink(scan: &Path, platform: Platform) {
     let Ok(scanned) = meta.modified() else {
         return;
     };
-    let Some(png) = art::cover(scan, kw, kh).and_then(|rgba| art::encode(&rgba, kw, kh)) else {
+    let shrunk = art::cover_nearest(scan, kw, kh);
+    let Some(png) = shrunk.and_then(|rgba| art::encode(&rgba, kw, kh)) else {
         return;
     };
     if png.len() as u64 >= meta.len() {

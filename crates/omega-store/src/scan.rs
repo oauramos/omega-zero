@@ -123,15 +123,18 @@ fn flat(dir: &Path, platform: Platform) -> std::io::Result<Vec<(String, PathBuf)
     Ok(found)
 }
 
-/// The label of the cart named `stem`: `Labels/<system>/<stem>.png`; for a PlayStation game
-/// that has none under its own name, its first disc's; for a port, its own screenshot.
+/// The label of the cart named `stem`: `Labels/<system>/<stem>.png`, or for a PICO-8 cart its
+/// cart's own name, `<stem>.p8.png`; for a PlayStation game that has none under its own name, its
+/// first disc's; for a port, its own screenshot.
 fn label_of(root: &Path, platform: Platform, stem: &str, rom: &Path) -> Option<PathBuf> {
-    let own = root
-        .join("Labels")
-        .join(platform.dir_name())
-        .join(format!("{stem}.png"));
+    let labels = root.join("Labels").join(platform.dir_name());
+    let own = labels.join(format!("{stem}.png"));
     if own.is_file() {
         return Some(own);
+    }
+    if platform == Platform::Pico8 {
+        let named = labels.join(format!("{stem}.p8.png"));
+        return named.is_file().then_some(named);
     }
     if platform == Platform::Ports {
         return crate::port_art::screenshot(rom);

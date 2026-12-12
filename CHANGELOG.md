@@ -1,5 +1,48 @@
 # Changelog
 
+## es-1.1.18 (2026-12-12)
+
+- The DS card is redrawn after the card's own lines, NINTENDO DS on its top band, and its label
+  shows the whole of the sticker's art: nothing under the top band, and the rating and the seal
+  at its foot no longer cut off. DS labels are cut again once, the first time the menu starts.
+
+## es-1.1.17 (2026-12-12)
+
+- NES games get their own carts: the grey NES cart for a game from the USA or Europe, the
+  Famicom's for one from Japan or with no region in its name. Config/cart_shell.ini can force
+  either with `nes` or `fc`. A Famicom game's label is looked for in Japanese first.
+- The Mega Drive cart, the DS card and the ports' handheld are redrawn as pixel art, like the
+  rest of the shelf; ports now stand as a Retroid Pocket 6, bigger than before.
+- Labels and carts are scaled to the nearest pixel, never smoothed, for every system. Labels are
+  cut again once, the first time the menu starts.
+
+## es-1.1.16 (2026-12-12)
+
+- PlayStation games on several discs get their labels: each disc its own, from Labels. They
+  were found on ScreenScraper but never saved. Run Labels again to fetch the ones missing.
+
+## es-1.1.15 (2026-12-12)
+
+- BaseOS can be updated from Emellie Slot. Settings → About, then A, opens UPDATE, which now also
+  shows the BaseOS installed and the latest one; Down picks BaseOS's row. A looks for a newer
+  BaseOS, then fetches it to the card, checks it and restarts, and BaseOS installs it as it
+  starts. It needs 30% battery or the charger, as Emellie Slot's own updates do.
+
+## es-1.1.14 (2026-12-12)
+
+- Sound no longer stays quieter after PICO-8 or a port. The sound card is back at full volume
+  every time the menu starts, after a game and after a restart; the menu, its games, DS games
+  and PICO-8 set their volume in software on top of it.
+- PICO-8's volume keys work like the menu's, in software, with the same steps and loudness.
+  Ports still step the sound card itself, and put it back at full volume when they end.
+
+## es-1.1.13 (2026-12-11)
+
+- PICO-8 labels named after the cart's file, Celeste.p8.png, are found as well as Celeste.png.
+- A PICO-8 label covers the whole cart, nothing cropped, scaled to the nearest pixel: a label of
+  160 by 205 is each of its pixels a sharp 2 by 2 block.
+- PICO-8: L1 and R2 are O, R1 and L2 are X, now in every game.
+
 ## es-1.1.12 (2026-12-11)
 
 - PICO-8 labels are sharp: scaled to the nearest pixel, each of the label's pixels a block, not

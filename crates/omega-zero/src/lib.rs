@@ -1,6 +1,7 @@
 pub mod app;
 pub mod audio;
 pub mod background_screen;
+pub mod baseos_update;
 pub mod bluetooth;
 pub mod bluetooth_screen;
 pub mod boot_fade;

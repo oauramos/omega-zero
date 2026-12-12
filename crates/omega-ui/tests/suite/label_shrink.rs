@@ -120,7 +120,7 @@ fn a_shrunk_scan_keeps_its_time_so_its_cut_stays_and_the_face_is_the_one_it_drew
     assert!(cut_label(cart));
     let face = cart_face(cart);
     let (was, scanned) = (len(&scan_path), modified(&scan_path));
-    let cut = d.path().join("Labels/GBA/.cut/Shrunk.png");
+    let cut = d.path().join("Labels/GBA/.cut-sharp/Shrunk.png");
     let cut_bytes = std::fs::read(&cut).unwrap();
 
     shrink_label(cart);

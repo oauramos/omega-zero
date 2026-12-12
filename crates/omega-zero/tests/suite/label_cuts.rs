@@ -116,7 +116,7 @@ fn a_boot_cuts_the_scans_it_finds_uncut_and_the_next_boot_draws_from_the_cuts() 
     let d = tmp_root_with_carts(&["Emerald", "Fusion"]);
     clocked(d.path());
     write_scan(d.path(), "Emerald");
-    let cut = d.path().join("Labels/GBA/.cut/Emerald.png");
+    let cut = d.path().join("Labels/GBA/.cut-sharp/Emerald.png");
 
     let mut f = Frontend::boot(Box::new(SimPlatform::at(d.path().to_path_buf())));
     f.upload_faces(&mut c);
@@ -171,7 +171,7 @@ fn a_label_a_sync_saves_is_cut_and_its_cart_drawn_in_it() {
             platform: Platform::Gba,
             stem: "Emerald".into(),
         }]))));
-    let cut = d.path().join("Labels/GBA/.cut/Emerald.png");
+    let cut = d.path().join("Labels/GBA/.cut-sharp/Emerald.png");
     assert!(
         compose_until(&mut f, &mut c, |_, px| cut.is_file()
             && magenta_px(px) > 500),
@@ -195,7 +195,7 @@ fn a_boot_shrinks_the_scans_cut_before_and_leaves_their_cuts_as_they_were() {
     let emerald = carts.iter().find(|c| c.stem == "Emerald").unwrap();
     assert!(omega_ui::cut_label(emerald));
     let scan = d.path().join("Labels/GBA/Emerald.png");
-    let cut = d.path().join("Labels/GBA/.cut/Emerald.png");
+    let cut = d.path().join("Labels/GBA/.cut-sharp/Emerald.png");
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).unwrap();
     let (made, scanned) = (modified(&cut), modified(&scan));
 

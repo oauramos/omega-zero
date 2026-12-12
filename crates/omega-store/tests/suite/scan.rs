@@ -146,3 +146,22 @@ fn a_pico_8_cart_as_its_picture_is_named_without_its_p8() {
         .collect();
     assert_eq!(stems, ["celeste", "Pico Park", "Splore"]);
 }
+
+#[test]
+fn a_pico_8_label_is_found_by_the_carts_name_or_by_the_carts_file_name() {
+    let d = tmp_root();
+    let games = d.path().join("Games/PICO8");
+    let labels = d.path().join("Labels/PICO8");
+    std::fs::create_dir_all(&games).unwrap();
+    std::fs::create_dir_all(&labels).unwrap();
+    for cart in ["Celeste.p8.png", "Pico Park.p8", "Plain.p8"] {
+        std::fs::write(games.join(cart), "pico-8 cartridge").unwrap();
+    }
+    std::fs::write(labels.join("Celeste.p8.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    std::fs::write(labels.join("Pico Park.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let carts = scan(d.path()).unwrap();
+    let label = |stem: &str| carts.iter().find(|c| c.stem == stem).unwrap().label.clone();
+    assert_eq!(label("Celeste"), Some(labels.join("Celeste.p8.png")));
+    assert_eq!(label("Pico Park"), Some(labels.join("Pico Park.png")));
+    assert_eq!(label("Plain"), None);
+}

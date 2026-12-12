@@ -133,7 +133,7 @@ fn a_cut_label_draws_the_face_its_scan_draws() {
     let from_scan = cart_face(cart);
 
     assert!(cut_label(cart), "the scan is cut");
-    let cut = d.path().join("Labels/GBA/.cut/Cut.png");
+    let cut = d.path().join("Labels/GBA/.cut-sharp/Cut.png");
     assert_eq!(cut_path(cart.label.as_deref().unwrap()), Some(cut.clone()));
     assert_eq!(png_size(&cut), (LABEL_W, LABEL_H), "cut to the label panel");
     assert!(!label_uncut(cart), "the cut is kept for the next boot");
@@ -150,7 +150,7 @@ fn a_face_draws_its_label_from_the_cut() {
     write_label(&d, "Kept.png", 600, 310, |_, _| [0xd0, 0x20, 0xa0]);
     let cart = &scan(d.path()).unwrap()[0];
     assert!(cut_label(cart));
-    let cut = d.path().join("Labels/GBA/.cut/Kept.png");
+    let cut = d.path().join("Labels/GBA/.cut-sharp/Kept.png");
     write_png(&cut, LABEL_W, LABEL_H, |_, _| [0x10, 0xc0, 0x40]);
     set_modified(&cut, modified(cart.label.as_deref().unwrap()));
 
@@ -191,7 +191,7 @@ fn a_cut_of_another_size_is_cut_again() {
     write_rom(&d, "Small.gba", "SMALL");
     write_label(&d, "Small.png", 600, 310, |_, _| [0xd0, 0x20, 0xa0]);
     let cart = &scan(d.path()).unwrap()[0];
-    let cut = d.path().join("Labels/GBA/.cut/Small.png");
+    let cut = d.path().join("Labels/GBA/.cut-sharp/Small.png");
     std::fs::create_dir_all(cut.parent().unwrap()).unwrap();
     write_png(&cut, 10, 10, |_, _| [0x10, 0xc0, 0x40]);
     set_modified(&cut, modified(cart.label.as_deref().unwrap()));
@@ -213,7 +213,7 @@ fn a_cart_without_a_label_scan_has_nothing_to_cut() {
     let cart = &scan(d.path()).unwrap()[0];
     assert!(!label_uncut(cart));
     assert!(!cut_label(cart));
-    assert!(!d.path().join("Labels/GBA/.cut").exists());
+    assert!(!d.path().join("Labels/GBA/.cut-sharp").exists());
 }
 
 /// A boot asks the label workers to draw only the carts that wear a scan: the face of one
@@ -1448,7 +1448,7 @@ fn a_mega_drive_label_is_drawn_whole_in_its_recess() {
     let from_scan = cart_face(cart);
 
     assert!(cut_label(cart), "the scan is cut");
-    let cut = labels.join(".cut-whole/Tall.png");
+    let cut = labels.join(".cut-whole-sharp/Tall.png");
     let (cw, ch) = png_size(&cut);
     assert_eq!(vec![(cw, ch)], omega_ui::face_labels(Platform::Md));
     let file = std::fs::File::open(&cut).unwrap();

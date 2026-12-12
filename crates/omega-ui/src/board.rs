@@ -155,7 +155,13 @@ pub fn board_face(cart: &Cart) -> CartFace {
     let plastic = Plastic::of(shell_for(cart).colour);
     let mut face = blank(BOARD_W, BOARD_H);
     if matches!(cart.platform, Platform::Nes | Platform::Snes | Platform::Md) {
-        snes_board(&mut face, &plastic, snes::shell_of(cart));
+        // the NES's board in the Famicom's shape, the Mega Drive's in the American one
+        let shell = match cart.platform {
+            Platform::Nes => SnesShell::Famicom,
+            Platform::Md => SnesShell::Ntsc,
+            _ => snes::shell_of(cart),
+        };
+        snes_board(&mut face, &plastic, shell);
     } else {
         shell(&mut face, &plastic);
         pcb(&mut face, &plastic);

@@ -15,6 +15,19 @@
  * through the window's surface, its pixels scaled for SDL_UpdateWindowSurface and put back
  * after, so a game that draws only what changed is never scaled twice. The first
  * frame each way says so on stderr, in the card's log.
+ *
+ * And it gives PICO-8's O and X to the shoulders and triggers, PICO-8 knowing only the pad's
+ * face buttons: L1 and R2 are O, the pad's A (SDL's a, the lower button), R1 and L2 X, its B. An
+ * SDL map with two buttons for one is no use here, SDL telling PICO-8 of only the first, so the
+ * shim answers for them: SDL_GameControllerGetButton for O or X is held while any of its buttons
+ * is, and SDL_PollEvent hands PICO-8 an O or X pressed when the first of its buttons is and let
+ * go when the last is, the shoulders' and triggers' own events kept from it.
+ *
+ * And its volume is the frontend's, in software, the sound card left at its top: pico8.sh's
+ * volume keys (omega-zero --volume-keys --volume-file) write the level, 0 to 100, to the file
+ * PICO8_VOLUME_FILE names, read every 40 ms of sound, and each buffer PICO-8's audio callback
+ * fills is scaled by the level's square, as the frontend scales its own. No file yet, or none
+ * named, plays it whole.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -270,4 +283,237 @@ int SDL_UpdateWindowSurfaceRects(void *window, const Rect *rects, int count)
 	int done = real ? real(window, rects, count) : -1;
 	cool_surface(warmed);
 	return done;
+}
+
+/* --- O and X on the shoulders and triggers ------------------------------------------------- */
+
+/* SDL2's, as its headers number and lay them out */
+#define SDL_CONTROLLERAXISMOTION 0x650
+#define SDL_CONTROLLERBUTTONDOWN 0x651
+#define SDL_CONTROLLERBUTTONUP 0x652
+enum { PAD_A = 0, PAD_B = 1, PAD_L1 = 9, PAD_R1 = 10 };
+enum { PAD_L2 = 4, PAD_R2 = 5 };
+/* a trigger at the end of its travel, as a button is held; past half is held */
+#define TRIGGER_HELD 16384
+
+typedef struct {
+	uint32_t type, timestamp;
+	int32_t which;
+	uint8_t axis, padding[3];
+	int16_t value;
+	uint16_t padding4;
+} AxisEvent;
+
+typedef struct {
+	uint32_t type, timestamp;
+	int32_t which;
+	uint8_t button, state, padding[2];
+} ButtonEvent;
+
+typedef union {
+	uint32_t type;
+	AxisEvent axis;
+	ButtonEvent button;
+	uint8_t padding[56];
+} Event;
+
+/* Which of O's (0) and X's (1) buttons are held: its face button, its shoulder, its trigger */
+static unsigned held[2];
+enum { FACE = 1, SHOULDER = 2, TRIGGER = 4 };
+
+/* `button` as one of O's or X's: 0 for O, 1 for X, -1 for neither; its bit in `held` */
+static int pad_button(uint8_t button, unsigned *bit)
+{
+	switch (button) {
+	case PAD_A: *bit = FACE; return 0;
+	case PAD_B: *bit = FACE; return 1;
+	case PAD_L1: *bit = SHOULDER; return 0;
+	case PAD_R1: *bit = SHOULDER; return 1;
+	default: return -1;
+	}
+}
+
+/* `event` made O or X pressed or let go, when it presses the first of its buttons or lets go
+ * the last; whether there is anything left of it for PICO-8 */
+static int as_face(Event *event, int which, unsigned bit, int down)
+{
+	unsigned was = held[which];
+	held[which] = down ? was | bit : was & ~bit;
+	if (!was == !held[which])
+		return 0;
+	int32_t pad = event->button.which;
+	uint32_t at = event->button.timestamp;
+	memset(event, 0, sizeof *event);
+	event->button.type = down ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP;
+	event->button.timestamp = at;
+	event->button.which = pad;
+	event->button.button = which == 0 ? PAD_A : PAD_B;
+	event->button.state = down ? 1 : 0;
+	return 1;
+}
+
+/* `event` as PICO-8 is to have it: whether it is to have it at all */
+static int pass(Event *event)
+{
+	unsigned bit;
+	int which;
+	switch (event->type) {
+	case SDL_CONTROLLERBUTTONDOWN:
+	case SDL_CONTROLLERBUTTONUP:
+		which = pad_button(event->button.button, &bit);
+		if (which < 0)
+			return 1;
+		return as_face(event, which, bit, event->type == SDL_CONTROLLERBUTTONDOWN);
+	case SDL_CONTROLLERAXISMOTION:
+		if (event->axis.axis != PAD_L2 && event->axis.axis != PAD_R2)
+			return 1;
+		which = event->axis.axis == PAD_R2 ? 0 : 1;
+		int down = event->axis.value > TRIGGER_HELD;
+		if (!down == !(held[which] & TRIGGER))
+			return 0;
+		return as_face(event, which, TRIGGER, down);
+	default:
+		return 1;
+	}
+}
+
+int SDL_PollEvent(Event *event)
+{
+	REAL("SDL_PollEvent", int, (Event *));
+	if (!real)
+		return 0;
+	if (!event)
+		return real(NULL);
+	while (real(event))
+		if (pass(event))
+			return 1;
+	return 0;
+}
+
+uint8_t SDL_GameControllerGetButton(void *pad, int button)
+{
+	REAL("SDL_GameControllerGetButton", uint8_t, (void *, int));
+	static int16_t (*axis)(void *, int);
+	if (!axis)
+		axis = (int16_t(*)(void *, int))dlsym(RTLD_NEXT, "SDL_GameControllerGetAxis");
+	if (!real)
+		return 0;
+	if (button != PAD_A && button != PAD_B)
+		return real(pad, button);
+	int o = button == PAD_A;
+	return real(pad, button) || real(pad, o ? PAD_L1 : PAD_R1) ||
+	       (axis && axis(pad, o ? PAD_R2 : PAD_L2) > TRIGGER_HELD);
+}
+
+/* --- the volume, in software -------------------------------------------------------------- */
+
+/* SDL2's, as its headers lay it out */
+typedef void (*AudioCallback)(void *userdata, uint8_t *stream, int len);
+typedef struct {
+	int freq;
+	uint16_t format;
+	uint8_t channels, silence;
+	uint16_t samples, padding;
+	uint32_t size;
+	AudioCallback callback;
+	void *userdata;
+} AudioSpec;
+
+#define AUDIO_S16LSB 0x8010
+#define AUDIO_S32LSB 0x8020
+#define AUDIO_F32LSB 0x8120
+
+#define VOLUME_EVERY_NS 40000000LL
+
+static struct {
+	AudioCallback callback;
+	void *userdata;
+	uint16_t format;
+	const char *file;
+	long long next;
+	/* the level's square, in 65536ths */
+	uint32_t gain;
+} sound = {.gain = 65536};
+
+static long long now_ns(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+
+/* The gain the file's level asks for, 65536 for 100; the one kept when the file has none */
+static void read_volume(void)
+{
+	long long now = now_ns();
+	if (!sound.file || now < sound.next)
+		return;
+	sound.next = now + VOLUME_EVERY_NS;
+	FILE *f = fopen(sound.file, "r");
+	if (!f)
+		return;
+	int level;
+	if (fscanf(f, "%d", &level) == 1) {
+		level = level < 0 ? 0 : level > 100 ? 100 : level;
+		sound.gain = (uint32_t)(level * level * 65536 / 10000);
+	}
+	fclose(f);
+}
+
+static void scaled(void *userdata, uint8_t *stream, int len)
+{
+	(void)userdata;
+	sound.callback(sound.userdata, stream, len);
+	read_volume();
+	uint32_t g = sound.gain;
+	if (g >= 65536 || len <= 0)
+		return;
+	if (g == 0) {
+		/* signed formats only: an unsigned one is not scaled at all, see SDL_OpenAudio */
+		memset(stream, 0, (size_t)len);
+		return;
+	}
+	switch (sound.format) {
+	case AUDIO_S16LSB:
+		for (int16_t *p = (int16_t *)stream, *end = p + len / 2; p < end; ++p)
+			*p = (int16_t)(((int32_t)*p * (int32_t)g) >> 16);
+		break;
+	case AUDIO_S32LSB:
+		for (int32_t *p = (int32_t *)stream, *end = p + len / 4; p < end; ++p)
+			*p = (int32_t)(((int64_t)*p * g) >> 16);
+		break;
+	case AUDIO_F32LSB:
+		for (float *p = (float *)stream, *end = p + len / 4; p < end; ++p)
+			*p *= (float)g / 65536.0f;
+		break;
+	}
+}
+
+int SDL_OpenAudio(AudioSpec *desired, AudioSpec *obtained)
+{
+	REAL("SDL_OpenAudio", int, (AudioSpec *, AudioSpec *));
+	if (!real)
+		return -1;
+	if (!desired || !desired->callback)
+		return real(desired, obtained);
+	sound.callback = desired->callback;
+	sound.userdata = desired->userdata;
+	sound.file = getenv("PICO8_VOLUME_FILE");
+	if (sound.file && !*sound.file)
+		sound.file = NULL;
+	desired->callback = scaled;
+	desired->userdata = NULL;
+	int opened = real(desired, obtained);
+	desired->callback = sound.callback;
+	desired->userdata = sound.userdata;
+	/* with somewhere to say it, SDL may play another format than asked for */
+	sound.format = obtained ? obtained->format : desired->format;
+	int known = sound.format == AUDIO_S16LSB || sound.format == AUDIO_S32LSB ||
+		    sound.format == AUDIO_F32LSB;
+	if (opened == 0)
+		fprintf(stderr, "pico8 shim: sound in format 0x%x, %s\n", sound.format,
+			known ? "its volume in software" : "not scaled, a format the shim has not");
+	if (!known)
+		sound.file = NULL;
+	return opened;
 }

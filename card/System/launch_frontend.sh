@@ -4,6 +4,7 @@ SYS="$SD/System"
 RUN="${AGS_RUN:-/run}"
 LOADER="${AGS_LOADER:-/lib/ld-linux-aarch64.so.1}"
 POWEROFF="${AGS_POWEROFF:-poweroff}"
+AMIXER="${AGS_AMIXER:-amixer}"
 export OMEGA_ROOT="$SD"
 # every thread allocates from the one heap: glibc's arenas, 64 MB of address space reserved
 # for each thread that contends, crowded the cores loaded after them, and gpsp's JIT cache has
@@ -132,6 +133,10 @@ keep_trial_later
 
 returned=0
 while :; do
+	# The sound card's own volume at its top whenever the frontend plays, from the boot on and
+	# after every game handed over: its volume and PICO-8's are its own, in software, and only a
+	# port's volume keys step the card (ports.sh)
+	$AMIXER -q sset 'lineout volume' 100% > /dev/null 2>&1
 	log "start $SYS/emellie-slot returned=$returned"
 	began="$(date +%s)"
 	OMEGA_RETURNED=$returned $LOADER "$SYS/emellie-slot" >> "$SD/emellie-slot.log" 2>&1

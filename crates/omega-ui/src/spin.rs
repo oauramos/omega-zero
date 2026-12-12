@@ -1,7 +1,7 @@
 use omega_gfx::{out_h, spun_x, Draw, MeshId, MeshVertex, TexId};
 
 use crate::models::disc::StackMeshes;
-use crate::models::{disc, md, nds, p8cart, pocket, snes, snes::SnesShell};
+use crate::models::{disc, md, nds, nes, nes::NesShell, p8cart, pocket, snes, snes::SnesShell};
 use crate::silhouette::GbShell;
 
 /// How thick a cart is, as a share of its width: a Game Pak is about 8 mm thick and 57 wide.
@@ -61,10 +61,12 @@ pub enum CartModel {
     Pocket,
     /// A PICO-8 cart's: PICO-8's own cart, the game's label in its window.
     P8Cart,
+    /// A NES game's: the NES cart or the Famicom's.
+    Nes(NesShell),
 }
 
 impl CartModel {
-    pub const ALL: [CartModel; 10] = [
+    pub const ALL: [CartModel; 12] = [
         CartModel::Gba,
         CartModel::Gb(GbShell::Notched),
         CartModel::Gb(GbShell::Rounded),
@@ -75,6 +77,8 @@ impl CartModel {
         CartModel::Md,
         CartModel::Pocket,
         CartModel::P8Cart,
+        CartModel::Nes(NesShell::Nes),
+        CartModel::Nes(NesShell::Famicom),
     ];
 
     /// Its place in [`CartModel::ALL`].
@@ -90,6 +94,8 @@ impl CartModel {
             CartModel::Md => 7,
             CartModel::Pocket => 8,
             CartModel::P8Cart => 9,
+            CartModel::Nes(NesShell::Nes) => 10,
+            CartModel::Nes(NesShell::Famicom) => 11,
         }
     }
 
@@ -103,6 +109,8 @@ impl CartModel {
             CartModel::Md => md::THICK,
             CartModel::Pocket => pocket::THICK,
             CartModel::P8Cart => p8cart::THICK,
+            CartModel::Nes(NesShell::Nes) => nes::NES_THICK,
+            CartModel::Nes(NesShell::Famicom) => nes::FC_THICK,
         }
     }
 }
@@ -235,6 +243,7 @@ pub fn outline(model: CartModel) -> (Vec<(f32, f32)>, (f32, f32)) {
         CartModel::Md => md::outline(),
         CartModel::Pocket => pocket::outline(),
         CartModel::P8Cart => p8cart::outline(),
+        CartModel::Nes(shell) => nes::outline(shell),
     }
 }
 

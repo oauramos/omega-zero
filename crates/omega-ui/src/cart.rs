@@ -4,7 +4,7 @@ use omega_store::gb::Class;
 use omega_store::{Cart, Outline, Platform};
 
 use crate::label_cut::label_art;
-use crate::models::{disc, md, nds, p8cart, pocket, snes, snes::SnesShell};
+use crate::models::{disc, md, nds, nes, nes::NesShell, p8cart, pocket, snes, snes::SnesShell};
 use crate::shell::{shell_for, Finish, Shell};
 use crate::silhouette::{
     cart_depth, cart_mask, detail_mask, gb_cart_depth, gb_cart_mask, gb_detail_mask, Detail,
@@ -81,6 +81,7 @@ pub(crate) struct Spec {
     pub(crate) board: Board,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Board {
     pub(crate) x: (f32, f32),
     pub(crate) top: f32,
@@ -111,8 +112,8 @@ pub fn gb_shell_of(cart: &Cart) -> Option<GbShell> {
 }
 
 /// The model `cart` stands on the shelf as. A PICO-8 cart is PICO-8's own cart, the game's label
-/// in its window; a port is a Retroid Pocket 5, the port on its screen; a NES cart stands in the
-/// Famicom's SNES shell; a Mega Drive cart is its own.
+/// in its window; a port is a Retroid Pocket 6, the port on its screen; a NES game stands in
+/// the NES cart or the Famicom's; a Mega Drive cart is its own.
 pub fn model_of(cart: &Cart) -> CartModel {
     match cart.platform {
         Platform::Gba => CartModel::Gba,
@@ -122,7 +123,8 @@ pub fn model_of(cart: &Cart) -> CartModel {
         Platform::Gb | Platform::Gbc => {
             CartModel::Gb(gb_shell_of(cart).unwrap_or(GbShell::Notched))
         }
-        Platform::Nes | Platform::Snes => CartModel::Snes(snes::shell_of(cart)),
+        Platform::Nes => CartModel::Nes(nes::shell_of(cart)),
+        Platform::Snes => CartModel::Snes(snes::shell_of(cart)),
         Platform::Md => CartModel::Md,
         Platform::Ps1 => CartModel::Disc,
     }
@@ -148,6 +150,7 @@ pub(crate) fn spec(model: CartModel) -> Spec {
         CartModel::Md => md::spec(),
         CartModel::Pocket => pocket::spec(),
         CartModel::P8Cart => p8cart::spec(),
+        CartModel::Nes(shell) => nes::spec(shell),
         CartModel::Gba => Spec {
             w: CART_W,
             h: CART_H,
@@ -211,7 +214,11 @@ pub fn seated_box(platform: Platform) -> (u32, u32) {
             let (_, (w, h)) = crate::spin::outline(CartModel::Md);
             (w.round() as u32, h.round() as u32)
         }
-        Platform::Nes | Platform::Snes => {
+        Platform::Nes => {
+            let (_, (w, h)) = nes::outline(NesShell::Famicom);
+            (w.round() as u32, h.round() as u32)
+        }
+        Platform::Snes => {
             let (_, (w, h)) = snes::outline(SnesShell::Famicom);
             (w.round() as u32, h.round() as u32)
         }
@@ -230,7 +237,8 @@ pub fn cart_box(platform: Platform) -> (u32, u32) {
         Platform::Pico8 => CartModel::P8Cart,
         Platform::Ports => CartModel::Pocket,
         Platform::Gb | Platform::Gbc => CartModel::Gb(GbShell::Notched),
-        Platform::Nes | Platform::Snes => CartModel::Snes(SnesShell::Famicom),
+        Platform::Nes => CartModel::Nes(NesShell::Famicom),
+        Platform::Snes => CartModel::Snes(SnesShell::Famicom),
         Platform::Md => CartModel::Md,
         Platform::Ps1 => CartModel::Disc,
     })
@@ -273,7 +281,8 @@ pub fn face_labels(platform: Platform) -> Vec<(u32, u32)> {
             CartModel::P8Cart => platform == Platform::Pico8,
             CartModel::Pocket => platform == Platform::Ports,
             CartModel::Gb(_) => matches!(platform, Platform::Gb | Platform::Gbc),
-            CartModel::Snes(_) => matches!(platform, Platform::Nes | Platform::Snes),
+            CartModel::Snes(_) => platform == Platform::Snes,
+            CartModel::Nes(_) => platform == Platform::Nes,
             CartModel::Md => platform == Platform::Md,
             CartModel::Disc => platform == Platform::Ps1,
         })
@@ -333,6 +342,10 @@ fn face_of(cart: &Cart, scans: bool) -> CartFace {
     // and a PICO-8 cart's own cart, the label in its window
     if model == CartModel::P8Cart {
         return p8cart::face(&label);
+    }
+    // and the NES and Famicom carts, the label in their wells
+    if let CartModel::Nes(shell) = model {
+        return nes::face(shell, &label);
     }
     let shell = shell_for(cart);
     let mut face = shell_face(&s, &shell);

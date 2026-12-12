@@ -4,10 +4,22 @@ name: release
 # tag es-x.y.z, the version in crates/omega-zero/Cargo.toml, publishes it as a GitHub release with
 # the zip's SHA-256 beside it: the release Emellie Slot finds and installs over the air
 # (src/update.rs). A run by hand only keeps the zip as an artifact.
+#
+# The cores and the Rust build are cached between runs. A tag's run can only restore what was
+# cached on main, so a push to main that touches the build (the release commit bumps
+# Cargo.lock) runs it too, only to fill the cache and keep the zip as an artifact.
 
 on:
   push:
     tags: ['es-*']
+    branches: [main]
+    # not looked at for tags: a tag always runs
+    paths:
+      - cores/**
+      - taskfile.yml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .github/workflows/release.yml
   workflow_dispatch:
 
 permissions:
@@ -93,11 +105,39 @@ jobs:
             echo "::warning::Could not check ScreenScraper's key (HTTP $code, curl $status)"
           fi
 
-      - name: Install zip, cmake, 7-Zip and Task
+      - name: Install zip, cmake, 7-Zip, zstd and Task
         run: |
           set -eu
-          sh cores/dsperate/apt.sh zip cmake p7zip-full file binutils
+          sh cores/dsperate/apt.sh zip cmake p7zip-full file binutils zstd
           curl -fsSL https://taskfile.dev/install.sh | sh -s -- -b /usr/local/bin
+
+      # vendor/, every core and what ships beside it. Each core's task compares its build stamp
+      # (pinned commit, flags, patches) with the .meta cached beside it, so only a core whose
+      # stamp changed is built again. The spruceOS files vendor/ takes carry no stamp: another
+      # SPRUCE_COMMIT starts it empty
+      - uses: actions/cache@v6
+        with:
+          path: vendor
+          key: cores-${{ env.SPRUCE_COMMIT }}-${{ hashFiles('taskfile.yml', 'cores/**') }}
+          restore-keys: cores-${{ env.SPRUCE_COMMIT }}-
+
+      - name: Name the pinned toolchain
+        run: echo "RUST_CHANNEL=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" >> "$GITHUB_ENV"
+
+      # the pinned toolchain, the crates and the build, so only the workspace's own crates
+      # and the release's whole-program optimisation are done again. Another toolchain starts
+      # it empty
+      - uses: actions/cache@v6
+        with:
+          path: |
+            /usr/local/rustup/toolchains/${{ env.RUST_CHANNEL }}-*
+            /usr/local/rustup/update-hashes/${{ env.RUST_CHANNEL }}-*
+            /usr/local/cargo/registry/index
+            /usr/local/cargo/registry/cache
+            /usr/local/cargo/git/db
+            target-device/device
+          key: rust-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Name the tree
         # after the tag or branch, its slashes made dashes: an artifact's name takes none

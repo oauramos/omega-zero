@@ -3,7 +3,9 @@
 
 pub mod disc;
 pub mod md;
+pub mod nes;
 pub mod nds;
 pub mod p8cart;
+pub(crate) mod picture;
 pub mod pocket;
 pub mod snes;
