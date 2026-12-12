@@ -56,7 +56,7 @@ impl DeviceInput {
             }
         }
         // the Miyoo A30's stick is on a serial line, not an input device
-        if dev == Path::new(DEV) && is_a30() {
+        if dev == Path::new(DEV) && crate::update::on_a30() {
             super::uart_stick::spawn(pending.clone());
         }
         DeviceInput {
@@ -66,12 +66,6 @@ impl DeviceInput {
             next_lid_poll: 0,
         }
     }
-}
-
-fn is_a30() -> bool {
-    omega_power::baseos_release()
-        .and_then(|r| r.target)
-        .is_some_and(|t| t == omega_power::MIYOO_A30)
 }
 
 const POLL_MS: u32 = 10;

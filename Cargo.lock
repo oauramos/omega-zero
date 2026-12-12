@@ -1671,6 +1671,7 @@ dependencies = [
  "omega-ui",
  "png 0.17.16",
  "tempfile",
+ "ureq",
  "winit",
 ]
 

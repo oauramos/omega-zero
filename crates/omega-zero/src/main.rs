@@ -37,6 +37,14 @@ fn main() {
             omega_zero::volume_keys::run(std::path::Path::new(&dir), game, suspends, out);
             return;
         }
+        Some("--download") => {
+            let (Some(url), Some(to)) = (args.next(), args.next()) else {
+                eprintln!("omega-zero: --download needs a URL and a file");
+                std::process::exit(2);
+            };
+            let whole = omega_zero::https::download(&url, std::path::Path::new(&to));
+            std::process::exit(if whole { 0 } else { 1 });
+        }
         Some("--progress") => {
             let (Some(dir), Some(title)) = (args.next(), args.next()) else {
                 eprintln!("omega-zero: --progress needs the card and a title");

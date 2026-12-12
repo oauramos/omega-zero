@@ -13,6 +13,8 @@ export OMEGA_TRACE=1
 
 log() { echo "$(date '+%H:%M:%S') $*" >> "$LOG"; }
 
+# the boot before is kept (an update starts this again: what it said stays in a30.log.1)
+[ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"
 : > "$LOG"
 log "boot, $(cut -d' ' -f1 /proc/uptime) s since power on"
 # emellie-slot marks its first frame in /run (omega-power trace_first_frame)
@@ -61,6 +63,7 @@ echo 1344000 > $CPU/cpu0/cpufreq/scaling_max_freq
 		[ "$(cat $GOV)" = "$gov" ] || { echo $gov > $GOV; log "cpu $gov"; }
 	done
 ) &
+CPU_WATCH=$!
 
 # the codec: its DAC inputs on (sleep leaves them off) and the softvol all the way, Emellie Slot
 # turning its own volume in its sound
@@ -68,16 +71,117 @@ amixer -q cset name='DACL Mixer AIF1DA0L Switch' on
 amixer -q cset name='DACR Mixer AIF1DA0R Switch' on
 amixer -q set 'Soft Volume Master' 255
 
+# Wi-Fi is Emellie Slot's (System/wifi.sh, the H700's, on the firmware's wpa_supplicant and
+# wpa_cli as spruceOS drives them; the firmware leaves the RTL8188FU attached): the firmware's
+# own wpa_supplicant and udhcpc go, its state is kept in /tmp, and udhcpc gets a script that
+# sets the address, route and DNS (in /tmp: the card cannot promise to run one)
+/etc/init.d/wpa_supplicant stop 2>/dev/null
+killall -9 wpa_supplicant udhcpc 2>/dev/null
+export AGS_RUN=/tmp
+export AGS_UDHCPC_SCRIPT=/tmp/emellie-udhcpc.sh
+cat > "$AGS_UDHCPC_SCRIPT" <<'DHCP'
+#!/bin/sh
+case "$1" in
+bound|renew)
+	ifconfig "$interface" "$ip" netmask "${subnet:-255.255.255.0}"
+	while route del default 2>/dev/null; do :; done
+	for r in $router; do route add default gw "$r" dev "$interface"; done
+	: > /tmp/resolv.conf
+	for d in $dns; do echo "nameserver $d" >> /tmp/resolv.conf; done
+	cp /tmp/resolv.conf /etc/resolv.conf 2>/dev/null
+	;;
+deconfig)
+	ifconfig "$interface" 0.0.0.0
+	;;
+esac
+DHCP
+chmod +x "$AGS_UDHCPC_SCRIPT"
+
 # the keys are read off their own input device and the stick off its serial line, both by
 # emellie-slot itself (input/uart_stick.rs)
+
+# An update over the air, as launch_frontend.sh does on the H700: Emellie Slot unpacks a
+# release's System/ (and the card's .tmp_update/) into .update/ and leaves. Here the System is
+# swapped, the old one kept as System.old, and the new a30.sh started. Its first start is a
+# trial: an emellie-slot that cannot run or is killed within TRIAL_S puts System.old back.
+UPDATE="$OMEGA_ROOT/.update"
+TRIAL="$OMEGA_ROOT/.update-trial"
+TRIAL_S=30
+
+apply_update() {
+	[ -f "$UPDATE/ready" ] || return 0
+	if [ ! -f "$UPDATE/System/emellie-slot" ] || [ ! -f "$UPDATE/System/a30.sh" ]; then
+		log "update: .update holds no whole System, dropped"
+		rm -rf "$UPDATE"
+		return 0
+	fi
+	tag="$(head -n 1 "$UPDATE/ready")"
+	log "update: putting $tag in place"
+	rm -rf "$OMEGA_ROOT/System.old"
+	if ! mv "$SYS" "$OMEGA_ROOT/System.old"; then
+		log "update: could not move System aside, staying"
+		return 0
+	fi
+	if ! mv "$UPDATE/System" "$SYS"; then
+		mv "$OMEGA_ROOT/System.old" "$SYS"
+		log "update: could not move the new System in, staying"
+		return 0
+	fi
+	# the updater and its unzip, which nothing runs now (the updater has handed over to this)
+	if [ -f "$UPDATE/.tmp_update/updater" ]; then
+		cp -rf "$UPDATE/.tmp_update/." "$SD/.tmp_update/" && log "update: .tmp_update replaced"
+	fi
+	rm -rf "$UPDATE"
+	echo "$tag" > "$TRIAL"
+	sync
+	kill "$CPU_WATCH" 2>/dev/null
+	exec sh "$SYS/a30.sh"
+}
+
+# the first start after an update: one that could not run (126, 127) or was killed (128 and
+# up) within TRIAL_S puts System.old back and starts it again
+judge_trial() {
+	[ -f "$TRIAL" ] || return 0
+	status="$1" took="$2"
+	if [ "$status" -lt 126 ] || [ "$took" -ge "$TRIAL_S" ] || [ ! -d "$OMEGA_ROOT/System.old" ]; then
+		log "update: $(cat "$TRIAL") started, kept"
+		rm -f "$TRIAL"
+		return 0
+	fi
+	log "update: $(cat "$TRIAL") fell over (status $status after ${took}s), back to the one before"
+	rm -rf "$OMEGA_ROOT/System.failed"
+	mv "$SYS" "$OMEGA_ROOT/System.failed" && mv "$OMEGA_ROOT/System.old" "$SYS" || return 0
+	rm -f "$TRIAL"
+	sync
+	kill "$CPU_WATCH" 2>/dev/null
+	exec sh "$SYS/a30.sh"
+}
+
+# a trial still running TRIAL_S in is kept there and then: switched off from the menu, the A30
+# goes down from inside emellie-slot, and this script never sees it leave to judge it
+if [ -f "$TRIAL" ]; then
+	(
+		sleep "$TRIAL_S"
+		[ -f "$TRIAL" ] || exit 0
+		log "update: $(cat "$TRIAL") ran ${TRIAL_S}s, kept"
+		rm -f "$TRIAL"
+		sync
+	) > /dev/null 2>&1 &
+fi
+
+apply_update
 
 fails=0
 while :; do
 	started=$(date +%s)
 	log "emellie-slot starts at $(cut -d' ' -f1 /proc/uptime) s"
+	# the run before is kept, for what went wrong in it
+	[ -f "$OMEGA_ROOT/emellie-slot.log" ] && mv -f "$OMEGA_ROOT/emellie-slot.log" "$OMEGA_ROOT/emellie-slot.log.1"
 	"$SYS/emellie-slot" > "$OMEGA_ROOT/emellie-slot.log" 2>&1
 	status=$?
 	log "emellie-slot left, status $status"
+	judge_trial "$status" $(($(date +%s) - started))
+	apply_update
 	if [ $(($(date +%s) - started)) -lt 10 ]; then
 		fails=$((fails + 1))
 	else

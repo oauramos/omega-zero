@@ -940,58 +940,58 @@ tasks:
 
   build:a30:
     desc: >-
-      Build for the Miyoo A30 (armv7, under spruceOS) into target-a30/. Linked against glibc 2.17
-      with zig, as the A30's stock system is older than any Debian a container would build on
+      Build for the Miyoo A30 (armv7) into target-a30/. Linked against glibc 2.17 with zig, as
+      the A30's stock system is older than any Debian a container would build on
     vars:
       TARGET: armv7-unknown-linux-gnueabihf
     cmds:
-      - |
-        set -eu
-        if [ -z "${OMEGA_SS_DEVID:-}" ] && [ -f "{{.SS_ENV}}" ]; then
-          set -a; . "{{.SS_ENV}}"; set +a
-        fi
-        # ponytail: zig and cargo-zigbuild are fetched on every run, a prebuilt image if it drags
-        docker run --rm --network host -e OMEGA_SS_DEVID -e OMEGA_SS_DEVPASSWORD \
-          -e HOST_ID="$(id -u):$(id -g)" \
-          -v omega-zero-rustup-amd64:/usr/local/rustup -v omega-zero-cargo:/usr/local/cargo/registry \
-          -v "$PWD":/src -w /src rust:1-bullseye sh -c '
-          set -e
-          sh cores/dsperate/apt.sh python3-pip file
-          pip3 install -q ziglang==0.13.0
-          [ -x /usr/local/cargo/bin/cargo-zigbuild ] || cargo install -q --locked cargo-zigbuild
-          rustup target add {{.TARGET}}
-          cargo zigbuild --profile device --target-dir target-a30 --target {{.TARGET}}.2.17 \
+      - task: a30:sh
+        vars:
+          CMD: >-
+            [ -x /usr/local/cargo/bin/cargo-zigbuild ] || cargo install -q --locked cargo-zigbuild;
+            rustup target add {{.TARGET}} &&
+            cargo zigbuild --profile device --target-dir target-a30 --target {{.TARGET}}.2.17
             -p omega-zero --no-default-features --features device
-          status=$?
-          find /src -xdev -user 0 -exec chown "$HOST_ID" {} + 2>/dev/null
-          exit $status'
       - file target-a30/{{.TARGET}}/device/emellie-slot | grep -q "ARM, EABI5"
       - 'echo "built target-a30/{{.TARGET}}/device/emellie-slot"'
 
   a30:sh:
     desc: >-
-      Run CMD where the A30's cores build: the amd64 box build:a30 uses, with zig 0.13 as `zig`
+      Run CMD where the A30 builds: the amd64 rust:1-bullseye box, with zig 0.13 as `zig`
       (cores/a30 wraps it as the A30's compilers). pip's download and zig's cache keep in the
-      emellie-a30-cache volume; what the container leaves in the checkout is handed back
+      emellie-a30-cache volume; what the container leaves in the checkout is handed back. With
+      A30_IN_BOX set (CI, already in that box) CMD runs here instead
     internal: true
     requires:
       vars: [CMD]
     cmds:
       - |
         set -eu
+        # ScreenScraper's developer key, from SS_ENV unless already exported
+        if [ -z "${OMEGA_SS_DEVID:-}" ] && [ -f "{{.SS_ENV}}" ]; then
+          set -a; . "{{.SS_ENV}}"; set +a
+        fi
+        setup='command -v pip3 >/dev/null || sh cores/dsperate/apt.sh python3-pip
+          command -v file >/dev/null || sh cores/dsperate/apt.sh file
+          python3 -c "import ziglang" 2>/dev/null || pip3 install -q ziglang==0.13.0
+          ln -sf "$(python3 -c "import ziglang, os; print(os.path.dirname(ziglang.__file__))")/zig" /usr/local/bin/zig'
+        if [ -n "${A30_IN_BOX:-}" ]; then
+          export CORE_TARGET=a30
+          sh -c "set -e
+          $setup
+          {{.CMD}}"
+          exit
+        fi
         docker run --rm --network host -e HOST_ID="$(id -u):$(id -g)" -e CORE_TARGET=a30 \
-          -e ZIG_GLOBAL_CACHE_DIR=/root/.cache/zig \
+          -e OMEGA_SS_DEVID -e OMEGA_SS_DEVPASSWORD -e ZIG_GLOBAL_CACHE_DIR=/root/.cache/zig \
           -v omega-zero-rustup-amd64:/usr/local/rustup -v omega-zero-cargo:/usr/local/cargo/registry \
           -v emellie-a30-cache:/root/.cache \
-          -v "$PWD":/src -w /src rust:1-bullseye sh -c '
-          set -e
-          command -v pip3 >/dev/null || sh cores/dsperate/apt.sh python3-pip
-          python3 -c "import ziglang" 2>/dev/null || pip3 install -q ziglang==0.13.0
-          ln -sf "$(python3 -c "import ziglang, os; print(os.path.dirname(ziglang.__file__))")/zig" /usr/local/bin/zig
+          -v "$PWD":/src -w /src rust:1-bullseye sh -c "set -e
+          $setup
           {{.CMD}}
-          status=$?
-          find /src -xdev -user 0 -exec chown "$HOST_ID" {} + 2>/dev/null
-          exit $status'
+          status=\$?
+          find /src -xdev -user 0 -exec chown \"\$HOST_ID\" {} + 2>/dev/null
+          exit \$status"
 
   core:a30:
     desc: >-
@@ -1159,6 +1159,8 @@ tasks:
       - mkdir -p {{.OUT}}/Emellie/System {{.OUT}}/.tmp_update/a30
       - cp -R card-a30/. {{.OUT}}/
       - cp {{.BIN}} {{.OUT}}/Emellie/System/emellie-slot
+      # the H700's Wi-Fi script runs on the A30's wpa_supplicant as well (a30.sh sets it up)
+      - cp card/System/wifi.sh {{.OUT}}/Emellie/System/wifi.sh
       - cp vendor-a30/unzip {{.OUT}}/.tmp_update/a30/unzip
       - |
         set -eu

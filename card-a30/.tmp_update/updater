@@ -3,7 +3,13 @@
 # A new version comes as EmellieSlot.zip on the card's root, unpacked over the card here first
 # (as MinUI does), with the unzip this folder brings: the firmware's busybox has none to trust.
 SD=/mnt/SDCARD
+# EmellieSlot.zip, or a release's zip as GitHub names it (emellie-slot-es-x.y.z-a30.zip)
 UPDATE="$SD/EmellieSlot.zip"
+if [ ! -f "$UPDATE" ]; then
+	for z in "$SD"/emellie-slot-*-a30.zip; do
+		[ -f "$z" ] && UPDATE="$z" && break
+	done
+fi
 
 # the firmware pipes this through tee into a log, and tee may go: a write after would end it
 exec >/dev/null 2>&1

@@ -219,9 +219,80 @@ jobs:
             ${{ steps.package.outputs.zip }}.sha256
           if-no-files-found: error
 
+  a30:
+    name: Miyoo A30 card
+    # the A30's cores and program are cross-built with zig for armv7 and glibc 2.17
+    # (go-task dist:a30): an x86 runner, in the box build:a30 runs in on a PC
+    runs-on: ubuntu-24.04
+    container: rust:1-bullseye
+    env:
+      A30_IN_BOX: '1'
+    outputs:
+      zip: ${{ steps.package.outputs.zip }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the tag is the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -eu
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/omega-zero/Cargo.toml | head -n 1)"
+          if [ "$GITHUB_REF_NAME" != "es-$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME is not es-$version, crates/omega-zero/Cargo.toml's version"
+            exit 1
+          fi
+
+      - name: Install zip, cmake, pip and Task
+        run: |
+          set -eu
+          sh cores/dsperate/apt.sh zip cmake python3-pip file binutils
+          curl -fsSL https://taskfile.dev/install.sh | sh -s -- -b /usr/local/bin
+
+      - name: Name the zip
+        run: echo "ZIP=emellie-slot-$(printf %s "$GITHUB_REF_NAME" | tr / -)-a30.zip" >> "$GITHUB_ENV"
+
+      - name: Build the card
+        env:
+          OMEGA_SS_DEVID: ${{ secrets.OMEGA_SS_DEVID }}
+          OMEGA_SS_DEVPASSWORD: ${{ secrets.OMEGA_SS_DEVPASSWORD }}
+        run: task dist:a30 OUT=dist-a30 ZIP="$ZIP"
+
+      - name: Check what is about to ship
+        run: |
+          set -eu
+          out=dist-a30
+          file "$out/Emellie/System/emellie-slot" | grep -q "ARM, EABI5"
+          test -f "$out/Emellie/System/a30.sh"
+          test -f "$out/.tmp_update/updater"
+          file "$out/.tmp_update/a30/unzip" | grep -q "ARM, EABI5"
+          for lib in mgba gpsp armgba snes9x mednafen_supafaust pcsx_rearmed gambatte picodrive \
+            genesis_plus_gx fceumm nestopia; do
+            so="$out/Emellie/System/${lib}_libretro.so"
+            sh cores/a30/check.sh "$so"
+            nm -D --defined-only "$so" | grep -qw retro_run
+          done
+          # the zip is the card's root: unpacked there it installs, put there it updates
+          unzip -l "$ZIP" | grep -q " .tmp_update/updater$"
+          unzip -l "$ZIP" | grep -q " Emellie/System/emellie-slot$"
+
+      - name: Package
+        id: package
+        run: |
+          set -eu
+          sha256sum "$ZIP" > "$ZIP.sha256"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.package.outputs.zip }}
+          path: |
+            ${{ steps.package.outputs.zip }}
+            ${{ steps.package.outputs.zip }}.sha256
+          if-no-files-found: error
+
   publish:
     name: release
-    needs: build
+    needs: [build, a30]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -231,18 +302,26 @@ jobs:
         with:
           name: ${{ needs.build.outputs.zip }}
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.a30.outputs.zip }}
+
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           ZIP: ${{ needs.build.outputs.zip }}
+          A30_ZIP: ${{ needs.a30.outputs.zip }}
         run: |
           set -eu
           cat > notes.md <<NOTES
           Emellie Slot, a personal fork of [omega-zero](https://github.com/oauramos/omega-zero), for Anbernic H700 handhelds running [BaseOS](https://github.com/pvaibhav/BaseOS): made for the RG35XX SP and the RG CubeXX. Other BaseOS devices are untested.
 
-          On a card already running Emellie Slot: Settings > About, then A, installs it over Wi-Fi (a boot to the shelf with Wi-Fi on also looks for it). For a new card: unzip and copy the contents of \`emellie-slot-${GITHUB_REF_NAME}/\` to the root of the BaseOS card. See the [README](https://github.com/${GITHUB_REPOSITORY}#readme) and the [changelog](https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md).
+          On a card already running Emellie Slot: Settings > About, then A, installs it over Wi-Fi (a boot to the shelf with Wi-Fi on also looks for it). For a new card: unzip and copy the contents of \`emellie-slot-${GITHUB_REF_NAME}/\` to the root of the BaseOS card.
+
+          Miyoo A30 (stock firmware, no spruceOS needed): \`emellie-slot-${GITHUB_REF_NAME}-a30.zip\`. For a new card, unzip it onto the card's root. On a card already running Emellie Slot, put the zip, as it is, on the card's root and turn the A30 on, or install it from Settings > About over Wi-Fi. See the [README](https://github.com/${GITHUB_REPOSITORY}#readme) and the [changelog](https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md).
 
           Emulation by mGBA (MPL-2.0), gpSP (GPL-2.0) and arqGBA (GPL-2.0) for the GBA, Gambatte (GPL-2.0) for the Game Boys, Snes9x (free for non-commercial use only) and Supafaust (GPL-2.0) for the SNES, PCSX ReARMed (GPL-2.0) for the PlayStation, PicoDrive and Genesis Plus GX (non-commercial) for the Mega Drive, FCEUmm and Nestopia (GPL-2.0) for the NES, and DSperate (GPL-3.0) for the DS. Their licences, patches and source (mGBA's aside) are in \`System/licenses/\`. Emellie Slot is free software under the GPL-3.0-or-later; its credits are in the README.
           NOTES
-          gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" --repo "$GITHUB_REPOSITORY" \
+          gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" "$A30_ZIP" "$A30_ZIP.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
             --title "Emellie Slot $GITHUB_REF_NAME" --notes-file notes.md
