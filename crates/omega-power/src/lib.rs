@@ -6,11 +6,11 @@ mod sim;
 
 pub use baseos::{
     baseos_release, parse_baseos_release, read_baseos_release, BaseosRelease, PadLayout,
-    BASEOS_RELEASE,
+    BASEOS_RELEASE, MIYOO_A30,
 };
 pub use device::{
-    has_bit, headphones_in, motor_pin, record_first_frame, rumble_node, trace_first_frame,
-    uptime_seconds, DevicePlatform,
+    has_bit, has_bit_in, headphones_in, motor_pin, record_first_frame, rumble_node,
+    trace_first_frame, trusted_percent, uptime_seconds, DevicePlatform,
 };
 pub use motor::Motor;
 pub use power::Power;

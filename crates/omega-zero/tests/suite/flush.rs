@@ -56,6 +56,7 @@ fn battery_critical_flushes_and_powers_off() {
     let d = tmp_root_with_carts(&["Emerald"]);
     let mut a = app_playing_in(d.path(), "Emerald");
     a.on_battery(unknown(3));
+    a.on_battery(unknown(3));
     assert!(
         StateRing::new(d.path(), Platform::Gba, Core::Mgba, "Emerald")
             .read_resume()
@@ -252,6 +253,7 @@ fn a_critical_battery_that_is_discharging_still_powers_off() {
     let d = tmp_root_with_carts(&["Emerald"]);
     let mut a = app_playing_in(d.path(), "Emerald");
     a.on_battery(at(3, Charge::Discharging));
+    a.on_battery(at(3, Charge::Discharging));
     assert!(a.powering_off());
     assert!(
         StateRing::new(d.path(), Platform::Gba, Core::Mgba, "Emerald")
@@ -265,6 +267,7 @@ fn a_critical_battery_that_is_discharging_still_powers_off() {
 fn an_unknown_charge_state_powers_off_exactly_as_before() {
     let d = tmp_root_with_carts(&["Emerald"]);
     let mut a = app_playing_in(d.path(), "Emerald");
+    a.on_battery(at(3, Charge::Unknown));
     a.on_battery(at(3, Charge::Unknown));
     assert!(a.powering_off());
     assert!(
@@ -362,4 +365,37 @@ fn a_lid_close_right_after_an_autosave_leaves_the_lids_state() {
         vec![1u8; 64],
         "the autosave landed over the lid's save"
     );
+}
+
+#[test]
+fn a_gauge_reading_nothing_is_not_believed() {
+    let d = tmp_root_with_carts(&["Emerald"]);
+    let mut a = app_playing_in(d.path(), "Emerald");
+    a.on_battery(at(0, Charge::Discharging));
+    assert!(
+        !a.powering_off(),
+        "a battery at 0% would already be off: the A30's gauge says 0 before it has measured"
+    );
+    a.on_battery(at(1, Charge::Discharging));
+    a.on_battery(at(1, Charge::Discharging));
+    assert!(a.powering_off());
+}
+
+#[test]
+fn one_critical_reading_is_read_again_before_anything_goes_off() {
+    let d = tmp_root_with_carts(&["Emerald"]);
+    let mut a = app_playing_in(d.path(), "Emerald");
+    a.on_battery(at(3, Charge::Discharging));
+    assert!(
+        !a.powering_off(),
+        "a single reading is confirmed first, as spruceOS does"
+    );
+    a.on_battery(at(40, Charge::Discharging));
+    a.on_battery(at(3, Charge::Discharging));
+    assert!(
+        !a.powering_off(),
+        "a good reading between them starts the confirming over"
+    );
+    a.on_battery(at(3, Charge::Discharging));
+    assert!(a.powering_off());
 }

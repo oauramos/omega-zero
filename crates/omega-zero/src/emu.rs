@@ -734,6 +734,15 @@ impl Worker {
         let mut served = 0u64;
         let mut ticked = false;
         let mut paced = 0u64;
+        // what the core gave since the last trace line: frames and the loudest sample
+        let mut gave = (0usize, 0i16);
+        let mut gave_all = 0usize;
+        // the core's time and the wall time since the last trace line, over how many presents
+        let mut spent = (Duration::ZERO, Instant::now(), 0u32);
+        let mut clock = Instant::now();
+        let mut raw_clock = raw_monotonic();
+        let mut raw_back = 0u32;
+        let mut was = None;
         let mut scale = 0.0f64;
         let mut rate = TickRate::new(Instant::now(), 0);
         let mut stalled = false;
@@ -793,6 +802,10 @@ impl Worker {
             flush_outbound(&mut transport, &link);
 
             let speed = self.speed();
+            if crate::session::trace() && was != Some(speed) {
+                eprintln!("omega-zero: emu: speed {speed:?} after {paced} paced presents");
+                was = Some(speed);
+            }
             self.shared.observed.store(speed as u8, Ordering::Release);
             let ff_sound = self.shared.ff_sound.load(Ordering::Relaxed);
             let gate = (speed == Speed::Fast && !ff_sound, speed == Speed::Paused);
@@ -923,6 +936,33 @@ impl Worker {
                     }
                 }
                 fast_span = Some((began, core_time));
+                if crate::session::trace() {
+                    let now = Instant::now();
+                    match now.checked_duration_since(clock) {
+                        None => eprintln!(
+                            "omega-zero: clock: went back {:?}",
+                            clock.duration_since(now)
+                        ),
+                        Some(d) if d > Duration::from_millis(500) => {
+                            eprintln!("omega-zero: clock: {d:?} between two presents")
+                        }
+                        _ => {}
+                    }
+                    clock = now;
+                    let raw = raw_monotonic();
+                    if raw.1 < raw_clock.1 && raw_back < 20 {
+                        raw_back += 1;
+                        eprintln!(
+                            "omega-zero: clock: the kernel's went back {} us, cpu {} to cpu {}",
+                            (raw_clock.1 - raw.1) / 1000,
+                            raw_clock.0,
+                            raw.0
+                        );
+                    }
+                    raw_clock = raw;
+                }
+                spent.0 += core_time;
+                spent.2 += 1;
                 if speed != Speed::Fast {
                     ff = (0, 0, Duration::ZERO, Instant::now());
                 } else if crate::session::trace() {
@@ -945,6 +985,11 @@ impl Worker {
                 self.frame_done(served);
 
                 let audio = core.take_audio();
+                if crate::session::trace() {
+                    gave.0 += audio.len() / 2;
+                    gave_all += audio.len() / 2;
+                    gave.1 = audio.iter().fold(gave.1, |m, s| m.max(s.saturating_abs()));
+                }
                 if speed == Speed::Normal || ff_sound {
                     let target = drc_target(ring.capacity_frames());
                     let queued = ring.queued_frames();
@@ -969,11 +1014,17 @@ impl Worker {
                     );
                     ring.push_blocking(&out);
                     paced += 1;
-                    if crate::session::trace() && paced.is_multiple_of(TRACE_EVERY) {
+                    if crate::session::trace() && (paced <= 10 || paced.is_multiple_of(TRACE_EVERY)) {
                         let (dropped, starved) = (ring.overruns(), ring.underruns());
                         eprintln!(
-                            "omega-zero: audio: {queued}/{target} queued, {dropped} dropped, {starved} starved, locked {lock} at {scale:.5}"
+                            "omega-zero: audio: {queued}/{target} queued, {dropped} dropped, {starved} starved, locked {lock} at {scale:.5}, core gave {} frames peak {}, {:.1} ms core of {:.1} ms a present over {} presents",
+                            gave.0, gave.1,
+                            spent.0.as_secs_f64() * 1000.0 / f64::from(spent.2.max(1)),
+                            spent.1.elapsed().as_secs_f64() * 1000.0 / f64::from(spent.2.max(1)),
+                            spent.2,
                         );
+                        gave = (0, 0);
+                        spent = (Duration::ZERO, Instant::now(), 0);
                     }
                 }
 
@@ -1039,6 +1090,9 @@ impl Worker {
         let (dropped, starved) = (ring.overruns(), ring.underruns());
         if dropped > 0 || starved > 0 || crate::session::trace() {
             eprintln!("omega-zero: audio: {dropped} samples dropped, {starved} starved");
+        }
+        if crate::session::trace() {
+            eprintln!("omega-zero: audio: the core gave {gave_all} frames in all");
         }
     }
 
@@ -1599,5 +1653,26 @@ mod tests {
         assert_eq!(link.take_inbound().as_deref(), Some(&b"one"[..]));
         assert_eq!(link.take_inbound().as_deref(), Some(&b"two"[..]));
         assert_eq!(link.take_inbound(), None);
+    }
+}
+
+/// The kernel's monotonic clock in ns, unclamped, and the CPU it was read on: the trace's
+/// check that every core's counter tells the same time.
+fn raw_monotonic() -> (i32, i64) {
+    use std::ffi::{c_int, c_long};
+    #[repr(C)]
+    struct Timespec {
+        sec: c_long,
+        nsec: c_long,
+    }
+    extern "C" {
+        fn clock_gettime(clock: c_int, ts: *mut Timespec) -> c_int;
+        fn sched_getcpu() -> c_int;
+    }
+    let mut ts = Timespec { sec: 0, nsec: 0 };
+    // ponytail: CLOCK_MONOTONIC is 1 on Linux, and c_long seconds hold until 2038 on 32 bits
+    unsafe {
+        clock_gettime(1, &mut ts);
+        (sched_getcpu(), i64::from(ts.sec) * 1_000_000_000 + i64::from(ts.nsec))
     }
 }

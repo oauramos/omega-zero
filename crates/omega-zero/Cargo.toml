@@ -28,6 +28,7 @@ winit = { workspace = true, optional = true }
 cpal = { workspace = true, optional = true }
 gilrs = { workspace = true, optional = true }
 libloading = { workspace = true }
+ureq = { version = "2", default-features = false, features = ["tls"] }
 lz4_flex = { workspace = true }
 png = { workspace = true }
 fontdue = { workspace = true }

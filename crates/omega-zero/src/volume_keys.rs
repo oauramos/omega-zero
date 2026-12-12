@@ -32,7 +32,7 @@ use omega_store::{read_app_state, write_app_state, AppState, VOLUME_MAX};
 
 use crate::app::VOLUME_STEP;
 use crate::input::evdev::{
-    code_to_btn, decode, pick_devices, Hat, EVENT_BYTES, EV_ABS, EV_KEY, EV_SW, SW_LID,
+    code_to_btn, decode, is_mirror, pick_devices, Hat, EVENT_BYTES, EV_ABS, EV_KEY, EV_SW, SW_LID,
 };
 use omega_input::RawEvent;
 
@@ -272,7 +272,10 @@ fn watch_hinge(hinge: PathBuf, keys: mpsc::Sender<Key>) {
 pub fn run(root: &Path, game: Option<Game>, suspends: Option<u32>, out: Output) {
     let mut state = read_app_state(root);
     let mut level = level_of(&state, headphones());
-    let nodes = pick_devices(Path::new("/dev/input"), Path::new("/sys/class/input"));
+    let sys = Path::new("/sys/class/input");
+    let mut nodes = pick_devices(Path::new("/dev/input"), sys);
+    // a pad mirroring the keys (spruceOS's MIYOO Pad1 on the Miyoo A30) would press each key twice
+    nodes.retain(|node| !is_mirror(sys, node));
     let value = apply(level, &out);
     eprintln!("omega-zero: volume keys: {value} (level {level}), listening on {nodes:?}");
     let (keys, pressed) = mpsc::channel();

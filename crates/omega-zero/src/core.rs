@@ -346,6 +346,8 @@ pub fn core_options(
             put("pcsx_rearmed_bios", "auto");
             put("pcsx_rearmed_memcard1", "libretro");
             put("pcsx_rearmed_memcard2", "none");
+            // the sound is taken on the thread that runs the core, so the SPU stays on it
+            put("pcsx_rearmed_spu_thread", "disabled");
         }
         Core::Gambatte => {
             put("gambatte_gb_colorization", "internal");
@@ -497,6 +499,12 @@ mod tests {
         }
         assert!(core_options(Core::PcsxRearmed, "auto", false, false)
             .contains(&("pcsx_rearmed_memcard1", "libretro".into())));
+    }
+
+    #[test]
+    fn pcsx_rearmed_keeps_its_spu_on_the_core_s_thread() {
+        assert!(core_options(Core::PcsxRearmed, "auto", false, false)
+            .contains(&("pcsx_rearmed_spu_thread", "disabled".into())));
     }
 
     #[test]

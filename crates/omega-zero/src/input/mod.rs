@@ -9,6 +9,7 @@ mod mask;
 mod pad;
 pub mod sticks;
 pub mod trace;
+pub mod uart_stick;
 
 pub use device::DeviceInput;
 pub(crate) use device::{find_hall, PSY};

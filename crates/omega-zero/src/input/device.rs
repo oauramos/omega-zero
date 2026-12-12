@@ -7,8 +7,8 @@ use std::time::Instant;
 use omega_input::{Btn, InputSource, Millis, RawEvent};
 
 use super::evdev::{
-    abs_reach, decode, device_name, pick_devices, to_raw, Ev, Hat, EVENT_BYTES, EV_ABS, EV_KEY,
-    EV_SYN,
+    abs_reach, decode, device_name, is_mirror, pick_devices, to_raw, Ev, Hat, ABS_HAT0X, ABS_HAT0Y,
+    EVENT_BYTES, EV_ABS, EV_KEY, EV_SYN,
 };
 use super::trace;
 
@@ -44,15 +44,20 @@ impl DeviceInput {
                 device_name(sys, &node)
             );
             quicken_poll(sys, &node);
+            let keys = !is_mirror(sys, &node);
             let queue = pending.clone();
             let name = node.display().to_string();
             let trace = trace.clone();
             let spawned = std::thread::Builder::new()
                 .name(format!("omega-input-{name}"))
-                .spawn(move || read_node(&node, &queue, trace.as_deref()));
+                .spawn(move || read_node(&node, keys, &queue, trace.as_deref()));
             if let Err(e) = spawned {
                 eprintln!("omega-zero: input {name}: {e}");
             }
+        }
+        // the Miyoo A30's stick is on a serial line, not an input device
+        if dev == Path::new(DEV) && crate::update::on_a30() {
+            super::uart_stick::spawn(pending.clone());
         }
         DeviceInput {
             pending,
@@ -87,7 +92,9 @@ fn quicken_poll(sys: &Path, node: &Path) {
     }
 }
 
-fn read_node(node: &Path, queue: &Mutex<Vec<RawEvent>>, trace: Option<&Trace>) {
+/// Reads `node` into `queue` until it goes; its buttons too unless `keys` is false, a pad read
+/// for its sticks alone.
+fn read_node(node: &Path, keys: bool, queue: &Mutex<Vec<RawEvent>>, trace: Option<&Trace>) {
     let label = node
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -136,11 +143,14 @@ fn read_node(node: &Path, queue: &Mutex<Vec<RawEvent>>, trace: Option<&Trace>) {
                 crate::latency::read();
             }
             match ev.kind {
+                // a mirror's hat is the keys' d-pad again: its sticks alone are read
+                EV_ABS if !keys && matches!(ev.code, ABS_HAT0X | ABS_HAT0Y) => {}
                 EV_ABS => {
                     sticks.feed(ev);
                     events.extend(hat.feed(ev));
                 }
-                _ => events.extend(to_raw(ev)),
+                _ if keys => events.extend(to_raw(ev)),
+                _ => {}
             }
         }
         if events.is_empty() {

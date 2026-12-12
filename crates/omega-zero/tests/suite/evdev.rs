@@ -6,11 +6,10 @@ use omega_zero::input::evdev::{decode, has_bit, pick_devices, to_raw, EVENT_BYTE
 
 fn packet(kind: u16, code: u16, value: i32) -> [u8; EVENT_BYTES] {
     let mut b = [0x11u8; EVENT_BYTES];
-    b[16] = kind as u8;
-    b[17] = (kind >> 8) as u8;
-    b[18] = code as u8;
-    b[19] = (code >> 8) as u8;
-    b[20..24].copy_from_slice(&value.to_le_bytes());
+    let at = EVENT_BYTES - 8;
+    b[at..at + 2].copy_from_slice(&kind.to_le_bytes());
+    b[at + 2..at + 4].copy_from_slice(&code.to_le_bytes());
+    b[at + 4..].copy_from_slice(&value.to_le_bytes());
     b
 }
 
@@ -20,6 +19,16 @@ const EV_SYN: u16 = 0x00;
 const CODE_R1: u16 = 0x135;
 const KEY_VOLUMEUP: u16 = 115;
 const SW_LID: u16 = 0x00;
+
+#[test]
+fn an_event_is_as_long_as_the_kernels_input_event_on_this_target() {
+    // two C longs of time, then type, code and value: 24 bytes on aarch64, 16 on the A30's armv7
+    assert_eq!(EVENT_BYTES, 2 * std::mem::size_of::<std::ffi::c_long>() + 8);
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(EVENT_BYTES, 24);
+    #[cfg(target_pointer_width = "32")]
+    assert_eq!(EVENT_BYTES, 16);
+}
 
 #[test]
 fn a_key_press_decodes_from_the_evdev_byte_layout() {
@@ -62,11 +71,26 @@ fn a_short_read_decodes_to_nothing_rather_than_panicking() {
 
 #[test]
 fn a_capability_bitmask_is_indexed_from_the_last_word() {
-    assert!(has_bit("10 0", 68));
-    assert!(!has_bit("10 0", 4));
-    assert!(has_bit("8", 3));
-    assert!(!has_bit("", 0));
-    assert!(!has_bit("0 0 0", 300));
+    use omega_power::has_bit_in;
+    assert!(has_bit_in("10 0", 68, 64));
+    assert!(!has_bit_in("10 0", 4, 64));
+    assert!(has_bit_in("8", 3, 64));
+    assert!(!has_bit_in("", 0, 64));
+    assert!(!has_bit_in("0 0 0", 300, 64));
+    assert_eq!(
+        has_bit("10 0", 68),
+        has_bit_in("10 0", 68, std::ffi::c_ulong::BITS as usize)
+    );
+}
+
+#[test]
+fn a_32_bit_kernels_mask_is_read_in_32_bit_words() {
+    use omega_power::has_bit_in;
+    // the A30's gpio-keys-polled: KEY_SPACE (57) is bit 25 of the second word from the end
+    assert!(has_bit_in("2000000 0", 57, 32));
+    assert!(!has_bit_in("2000000 0", 57, 64));
+    // its power key, KEY_POWER (116), on the axp22's node
+    assert!(has_bit_in("100000 0 0 0", 116, 32));
 }
 
 fn write(path: &Path, body: &str) {
@@ -262,6 +286,105 @@ fn the_pad_maps_by_the_codes_the_device_sends() {
             "code {code:#x}"
         );
     }
+}
+
+#[test]
+fn the_miyoo_a30s_keyboard_keys_map_to_its_buttons() {
+    let expected = [
+        (57, Btn::A),
+        (29, Btn::B),
+        (42, Btn::X),
+        (56, Btn::Y),
+        (15, Btn::L1),
+        (14, Btn::R1),
+        (18, Btn::L2),
+        (20, Btn::R2),
+        (28, Btn::Start),
+        (97, Btn::Select),
+        (1, Btn::Menu),
+        (103, Btn::Up),
+        (108, Btn::Down),
+        (105, Btn::Left),
+        (106, Btn::Right),
+    ];
+    for (code, want) in expected {
+        assert_eq!(
+            omega_zero::input::evdev::code_to_btn(code),
+            Some(want),
+            "code {code}"
+        );
+    }
+}
+
+/// The A30's nodes as spruceOS leaves them: its keys, and joypad's pad mirroring them, each
+/// holding one press, KEY_SPACE (A) and BTN_SOUTH (A again).
+fn a30_tree() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    let (dev, sys) = (d.path().join("dev/input"), d.path().join("sys/class/input"));
+    for (node, name, keys, press) in [
+        ("event3", "gpio-keys-polled", "200000000000000", 57),
+        ("event4", "MIYOO Pad1", "1000000000000 0 0 0 0", 0x130),
+    ] {
+        write(&dev.join(node), "");
+        fs::write(dev.join(node), packet(EV_KEY, press, 1)).unwrap();
+        write(&sys.join(node).join("device/name"), &format!("{name}\n"));
+        write(&sys.join(node).join("device/capabilities/key"), keys);
+    }
+    d
+}
+
+#[test]
+fn the_a30s_keys_and_the_pad_mirroring_them_are_both_opened_the_pad_known_as_a_mirror() {
+    let d = a30_tree();
+    let (dev, sys) = (d.path().join("dev/input"), d.path().join("sys/class/input"));
+    let picked = pick_devices(&dev, &sys);
+    assert_eq!(picked, [dev.join("event3"), dev.join("event4")]);
+    assert!(!omega_zero::input::evdev::is_mirror(&sys, &picked[0]));
+    assert!(omega_zero::input::evdev::is_mirror(&sys, &picked[1]));
+}
+
+#[test]
+fn a_press_on_the_a30_comes_once_though_its_mirror_carries_it_too() {
+    use omega_input::InputSource;
+    let d = a30_tree();
+    let card = tempfile::tempdir().unwrap();
+    let mut input = omega_zero::input::DeviceInput::open_in(
+        &d.path().join("dev/input"),
+        &d.path().join("sys/class/input"),
+        card.path(),
+        false,
+    );
+    let mut got = Vec::new();
+    for _ in 0..50 {
+        got.extend(input.poll(0));
+        if !got.is_empty() {
+            // the mirror's copy, were it read, is in by now too
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            got.extend(input.poll(0));
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(got, [RawEvent::Down(Btn::A)]);
+}
+
+#[test]
+fn the_d_pad_the_a30s_mirror_carries_as_a_hat_is_not_a_second_press() {
+    use omega_input::InputSource;
+    let d = a30_tree();
+    let dev = d.path().join("dev/input");
+    // the keys' node pressed right, as KEY_RIGHT; the mirror's hat pressed right with it
+    fs::write(dev.join("event3"), packet(EV_KEY, 106, 1)).unwrap();
+    fs::write(dev.join("event4"), packet(0x03, 0x10, 1)).unwrap();
+    let card = tempfile::tempdir().unwrap();
+    let mut input = omega_zero::input::DeviceInput::open_in(
+        &dev,
+        &d.path().join("sys/class/input"),
+        card.path(),
+        false,
+    );
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(input.poll(0), [RawEvent::Down(Btn::Right)]);
 }
 
 #[test]
@@ -506,7 +629,10 @@ fn the_cubes_left_stick_works_the_d_pad_on_z_and_rx() {
         hat.feed_as(axis(ABS_Z, 4000), false),
         vec![RawEvent::Up(Btn::Right)]
     );
-    assert!(hat.feed_as(axis(ABS_X, 4000), true).is_empty(), "X is no axis here");
+    assert!(
+        hat.feed_as(axis(ABS_X, 4000), true).is_empty(),
+        "X is no axis here"
+    );
 }
 
 #[test]
@@ -529,7 +655,10 @@ fn the_cubes_right_stick_works_the_d_pad_on_ry_and_rz_only_when_the_rules_say_so
     );
     // the left stick pushed the same way holds nothing new; let go of the right, the left holds
     assert!(hat.feed_both(axis(ABS_Z, 4000), true, true).is_empty());
-    assert!(hat.feed_both(axis(ABS_RY, 0), true, true).is_empty(), "the left still holds right");
+    assert!(
+        hat.feed_both(axis(ABS_RY, 0), true, true).is_empty(),
+        "the left still holds right"
+    );
     assert_eq!(
         hat.feed_both(axis(ABS_Z, 0), true, true),
         vec![RawEvent::Up(Btn::Right)]

@@ -8,6 +8,14 @@ device_cflags="-mcpu=cortex-a53"
 # and no physical CD-ROM drive, which the handhelds do not have: the Makefile would otherwise
 # ask the drive whether its tray opened once a frame.
 recipe="make -f Makefile.libretro platform=unix DYNAREC=ari64 BUILTIN_GPU=neon HAVE_CHD=1 HAVE_PHYSICAL_CDROM=0"
+a30_make=
+# CORE_TARGET=a30: for the Miyoo A30 instead (cores/a30/env.sh), the 32-bit ARM dynarec and
+# the NEON GPU in its assembly, named outright: the Makefile would ask the compiler for its arch
+if [ "${CORE_TARGET:-}" = a30 ]; then
+	. "$here/../a30/env.sh"
+	device_cflags="$a30_cflags"
+	recipe="make -f Makefile.libretro platform=unix ARCH=arm DYNAREC=ari64 BUILTIN_GPU=neon HAVE_NEON_ASM=1 HAVE_CHD=1 HAVE_PHYSICAL_CDROM=0"
+fi
 
 usage() {
 	echo "usage: $0 stamp COMMIT | build COMMIT TARBALL WORKDIR OUT" >&2
@@ -20,6 +28,7 @@ sha256() {
 }
 
 stamp() {
+	if [ "${CORE_TARGET:-}" = a30 ]; then a30_stamp; fi
 	echo "commit=$1"
 	echo "source=https://github.com/libretro/pcsx_rearmed/archive/$1.tar.gz"
 	echo "recipe=$recipe"
@@ -56,7 +65,9 @@ build() {
 	apply_patches "$src"
 
 	# The Makefile asks git for the version, which here would name omega-zero's commit.
-	(cd "$src" && CFLAGS="$device_cflags" $recipe \
+	if [ "${CORE_TARGET:-}" = a30 ]; then a30_check; fi
+	# shellcheck disable=SC2086
+	(cd "$src" && CFLAGS="$device_cflags" $recipe $a30_make \
 		GIT_VERSION="\" $(printf %s "$commit" | cut -c1-7)\"" \
 		-j"$(getconf _NPROCESSORS_ONLN)")
 

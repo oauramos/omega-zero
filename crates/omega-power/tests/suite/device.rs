@@ -182,6 +182,35 @@ fn a_tree_with_no_backlight_class_drives_the_panel_through_dispdbg() {
 }
 
 #[test]
+fn the_miyoo_a30s_panel_is_lit_through_its_display_drivers_lcdbl() {
+    let d = tempfile::tempdir().unwrap();
+    let attr = d.path().join("devices/virtual/disp/disp/attr");
+    fs::create_dir_all(&attr).unwrap();
+    fs::write(attr.join("lcdbl"), "26\n").unwrap();
+    let mut p = DevicePlatform::probe(d.path(), PathBuf::from("/mnt/SDCARD"));
+    assert!(
+        p.report().starts_with("backlight lcdbl (0 to 255)"),
+        "{}",
+        p.report()
+    );
+    let lit = |p: &mut DevicePlatform, step| {
+        p.set_backlight(step);
+        fs::read_to_string(attr.join("lcdbl"))
+            .unwrap()
+            .parse::<u32>()
+            .unwrap()
+    };
+    assert_eq!(lit(&mut p, 9), 255);
+    assert_eq!(
+        lit(&mut p, 0),
+        2,
+        "a 0 puts the A30's panel out and it never comes back"
+    );
+    let steps: Vec<u32> = (0..=9).map(|s| lit(&mut p, s)).collect();
+    assert!(steps.windows(2).all(|w| w[0] < w[1]), "{steps:?}");
+}
+
+#[test]
 fn a_backlight_class_still_wins_over_dispdbg() {
     let d = sysfs("255", "87");
     let dbg = d.path().join("kernel/debug/dispdbg");
@@ -360,4 +389,35 @@ fn headphones_follow_the_detection_pin() {
     assert!(platform(&d).headphones());
     with_jack(&d, "lo");
     assert!(!platform(&d).headphones());
+}
+
+#[test]
+fn a_gauge_saying_flat_is_doubted_when_the_cell_is_charged() {
+    use omega_power::trusted_percent;
+    // the Miyoo A30's gauge read 2% at boot with the battery around 70%
+    assert_eq!(trusted_percent(2, Some(3950)), 73);
+    // a cell that really is nearly flat is believed
+    assert_eq!(trusted_percent(2, Some(3450)), 2);
+    // no voltage to check against: the gauge as it says
+    assert_eq!(trusted_percent(2, None), 2);
+    // a gauge saying more than a little is never second-guessed
+    assert_eq!(trusted_percent(40, Some(3500)), 40);
+    // doubted, but never told as critical
+    assert_eq!(trusted_percent(1, Some(3600)), 26);
+}
+
+#[test]
+fn on_the_charger_the_gauge_is_told_as_it_says_whatever_the_voltage() {
+    // the A30 on its charger read 3628 mV with its gauge at 2%: the charger lifts the cell's
+    // voltage, so a share from it would be a false one
+    let d = sysfs_with("255", "2", Some("Charging"));
+    let bat = std::fs::read_dir(d.path().join("class/power_supply"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.join("capacity").is_file())
+        .unwrap();
+    std::fs::write(bat.join("voltage_now"), "3628000\n").unwrap();
+    assert_eq!(platform(&d).battery().map(|b| b.percent), Some(2));
+    std::fs::write(bat.join("status"), "Discharging\n").unwrap();
+    assert_eq!(platform(&d).battery().map(|b| b.percent), Some(30));
 }

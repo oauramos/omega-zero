@@ -2,7 +2,10 @@ use std::path::{Path, PathBuf};
 
 use omega_input::{Btn, RawEvent};
 
-pub const EVENT_BYTES: usize = 24;
+/// A struct input_event: its time, two C longs, then type, code and value. 24 bytes on the H700,
+/// 16 on a 32-bit handheld like the Miyoo A30.
+pub const EVENT_BYTES: usize = 2 * std::mem::size_of::<std::ffi::c_long>() + 8;
+const EVENT_AT: usize = EVENT_BYTES - 8;
 
 pub const EV_SYN: u16 = 0x00;
 pub const EV_KEY: u16 = 0x01;
@@ -149,7 +152,10 @@ impl Hat {
             true => (self.x, self.stick_x, self.right_x),
             false => (self.y, self.stick_y, self.right_y),
         };
-        [hat, stick, right].into_iter().find(|&d| d != 0).unwrap_or(0)
+        [hat, stick, right]
+            .into_iter()
+            .find(|&d| d != 0)
+            .unwrap_or(0)
     }
 }
 
@@ -171,10 +177,13 @@ fn stick(was: i32, value: i32, (lo, hi): (i32, i32)) -> i32 {
 /// gives it (EVIOCGABS); None where the node has no such axis.
 pub fn abs_reach(fd: i32, code: u16) -> Option<(i32, i32)> {
     extern "C" {
-        fn ioctl(fd: i32, request: u64, ...) -> i32;
+        fn ioctl(fd: i32, request: std::ffi::c_ulong, ...) -> i32;
     }
     // _IOR('E', 0x40 + code, struct input_absinfo): value, minimum, maximum, fuzz, flat, resolution
-    let request = (2u64 << 30) | (24u64 << 16) | ((b'E' as u64) << 8) | (0x40 + code as u64);
+    let request: std::ffi::c_ulong = (2 << 30)
+        | (24 << 16)
+        | ((b'E' as std::ffi::c_ulong) << 8)
+        | (0x40 + code as std::ffi::c_ulong);
     let mut info = [0i32; 6];
     let done = unsafe { ioctl(fd, request, info.as_mut_ptr()) };
     (done == 0 && info[2] > info[1]).then_some((info[1], info[2]))
@@ -190,9 +199,9 @@ pub struct Ev {
 pub fn decode(bytes: &[u8]) -> Option<Ev> {
     let packet: &[u8; EVENT_BYTES] = bytes.get(..EVENT_BYTES)?.try_into().ok()?;
     Some(Ev {
-        kind: u16::from_le_bytes([packet[16], packet[17]]),
-        code: u16::from_le_bytes([packet[18], packet[19]]),
-        value: i32::from_le_bytes([packet[20], packet[21], packet[22], packet[23]]),
+        kind: u16::from_le_bytes([packet[EVENT_AT], packet[EVENT_AT + 1]]),
+        code: u16::from_le_bytes([packet[EVENT_AT + 2], packet[EVENT_AT + 3]]),
+        value: i32::from_le_bytes(packet[EVENT_AT + 4..].try_into().ok()?),
     })
 }
 
@@ -225,14 +234,40 @@ pub fn code_to_btn(code: u16) -> Option<Btn> {
         115 => Btn::VolUp,
         114 => Btn::VolDown,
         116 => Btn::Power,
+        // the Miyoo A30's gpio-keys-polled sends every button as a keyboard key
+        57 => Btn::A,
+        29 => Btn::B,
+        42 => Btn::X,
+        56 => Btn::Y,
+        15 => Btn::L1,
+        14 => Btn::R1,
+        18 => Btn::L2,
+        20 => Btn::R2,
+        28 => Btn::Start,
+        97 => Btn::Select,
+        1 => Btn::Menu,
+        103 => Btn::Up,
+        108 => Btn::Down,
+        105 => Btn::Left,
+        106 => Btn::Right,
         _ => return None,
     })
 }
 
-const WANTED: [u16; 15] = [
+const WANTED: [u16; 16] = [
     0x130, 0x131, 0x132, 0x133, 0x134, 0x135, 0x136, 0x137, 0x138, 0x13a, 0x13b, 0x162, 115, 114,
-    116,
+    116, 57,
 ];
+
+/// The pad spruceOS's joypad builds on the Miyoo A30 out of its keys, for RetroArch, which
+/// joystickinput also hands the stick to: read for its stick alone, as its buttons are the keys'
+/// own again and would come twice.
+const MIRRORS: [&str; 1] = ["MIYOO Pad1"];
+
+/// Whether the node `node` is a pad mirroring another's buttons, to be read for its sticks only.
+pub fn is_mirror(sys: &Path, node: &Path) -> bool {
+    MIRRORS.contains(&device_name(sys, node).as_str())
+}
 
 pub use omega_power::has_bit;
 

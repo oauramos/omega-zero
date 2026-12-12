@@ -999,3 +999,55 @@ fn the_baseos_running_or_newer_is_up_to_date() {
     assert_eq!(view.lit, Some(BASE_ACTION_ROW));
     assert_eq!(view.status, ["This is the latest", "BaseOS."]);
 }
+
+#[test]
+fn the_a30s_release_is_its_own_zip() {
+    let reply = REPLY.replace(
+        r#"  ]
+}"#,
+        r#"  ,
+    {"name": "emellie-slot-es-1.4.0-a30.zip.sha256", "size": 99,
+     "browser_download_url": "https://example.com/a30.sha256"},
+    {"name": "emellie-slot-es-1.4.0-a30.zip", "size": 7777,
+     "browser_download_url": "https://example.com/a30.zip"}
+  ]
+}"#,
+    );
+    let a30 = omega_zero::update::parse_release_for(&reply, omega_zero::update::A30_ZIP_END)
+        .expect("the A30's zip");
+    assert_eq!(a30.zip_url, "https://example.com/a30.zip");
+    assert_eq!(a30.sha_url, "https://example.com/a30.sha256");
+    assert_eq!(a30.zip_size, 7777);
+    assert_eq!(
+        parse_release(&reply).unwrap().zip_url,
+        "https://example.com/z.zip",
+        "the H700 still takes its own"
+    );
+    assert_eq!(
+        omega_zero::update::parse_release_for(REPLY, omega_zero::update::A30_ZIP_END),
+        None,
+        "a release without the A30's zip is none for the A30"
+    );
+}
+
+#[test]
+fn an_a30_install_keeps_its_tmp_update_beside_the_new_system() {
+    let mut r = install_rig();
+    // the A30's zip: .tmp_update/ and Emellie/System/ at its root
+    let tree = r.d.path().join("a30-tree");
+    std::fs::create_dir_all(tree.join("Emellie/System")).unwrap();
+    std::fs::write(tree.join("Emellie/System/emellie-slot"), b"new").unwrap();
+    std::fs::create_dir_all(tree.join(".tmp_update/a30")).unwrap();
+    std::fs::write(tree.join(".tmp_update/updater"), b"updater").unwrap();
+    r.tools.tree = tree;
+    let (result, _) = r.run(Some(r.sha.clone()));
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        std::fs::read(r.card(".update/System/emellie-slot")).unwrap(),
+        b"new"
+    );
+    assert_eq!(
+        std::fs::read(r.card(".update/.tmp_update/updater")).unwrap(),
+        b"updater"
+    );
+}

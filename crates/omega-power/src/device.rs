@@ -64,7 +64,16 @@ const DISPDBG_MAX: u32 = 255;
 enum Backlight {
     Class(PathBuf),
     Dispdbg(PathBuf),
+    /// The Miyoo A30's display driver attribute, 0 to 255.
+    Lcdbl(PathBuf),
 }
+
+/// Where the Miyoo A30's display driver takes the panel's light, under sysfs.
+const LCDBL: &str = "devices/virtual/disp/disp/attr/lcdbl";
+
+/// The A30's light at each step, 0 to 9: spruceOS's curve, as the panel looks far brighter
+/// than the number in its lower half; and never 0, which puts the panel out for good.
+const LCDBL_STEPS: [u32; TOP_STEP as usize + 1] = [2, 4, 6, 9, 15, 30, 55, 120, 190, 255];
 
 enum Led {
     Multi(PathBuf),
@@ -99,9 +108,12 @@ impl DevicePlatform {
             Some(dir) => Some(Backlight::Class(dir)),
             None => {
                 let dbg = sysfs.join("kernel/debug/dispdbg");
-                dbg.join("param")
-                    .is_file()
-                    .then_some(Backlight::Dispdbg(dbg))
+                let lcdbl = sysfs.join(LCDBL);
+                if dbg.join("param").is_file() {
+                    Some(Backlight::Dispdbg(dbg))
+                } else {
+                    lcdbl.is_file().then_some(Backlight::Lcdbl(lcdbl))
+                }
             }
         };
         let battery = first_dir(&sysfs.join("class/power_supply"), is_battery);
@@ -159,6 +171,7 @@ impl DevicePlatform {
         let backlight = match &self.backlight {
             Some(Backlight::Class(dir)) => leaf(dir),
             Some(Backlight::Dispdbg(_)) => "dispdbg".to_string(),
+            Some(Backlight::Lcdbl(_)) => "lcdbl".to_string(),
             None => "no backlight".to_string(),
         };
         let motor = match &self.motor {
@@ -183,13 +196,24 @@ fn ran(what: &str, result: std::io::Result<std::process::ExitStatus>) {
     }
 }
 
+/// Whether `bit` is set in a sysfs capability mask. The kernel writes it in words as wide as its
+/// `long`, the last word first: 64 bits on the H700, 32 on the Miyoo A30.
 pub fn has_bit(mask: &str, bit: u16) -> bool {
+    has_bit_in(mask, bit, std::ffi::c_ulong::BITS as usize)
+}
+
+/// [`has_bit`] for a mask written in `word_bits`-bit words.
+pub fn has_bit_in(mask: &str, bit: u16, word_bits: usize) -> bool {
     let words: Vec<&str> = mask.split_whitespace().collect();
-    let from_end = usize::from(bit) / 64;
-    let Some(word) = words.len().checked_sub(from_end + 1).map(|i| words[i]) else {
+    let bit = usize::from(bit);
+    let Some(word) = words
+        .len()
+        .checked_sub(bit / word_bits + 1)
+        .map(|i| words[i])
+    else {
         return false;
     };
-    u64::from_str_radix(word, 16).is_ok_and(|w| w >> (bit % 64) & 1 == 1)
+    u64::from_str_radix(word, 16).is_ok_and(|w| w >> (bit % word_bits) & 1 == 1)
 }
 
 pub fn rumble_node(sysfs: &Path) -> Option<String> {
@@ -482,6 +506,27 @@ fn is_battery(dir: &Path) -> bool {
         && dir.join("capacity").is_file()
 }
 
+/// Below this share the gauge's word is checked against the cell's voltage.
+const GAUGE_DOUBTED_BELOW: u8 = 10;
+/// A cell at this voltage or over is not nearly flat, whatever its gauge says.
+const NOT_FLAT_MV: u32 = 3600;
+/// The voltages a cell under load reads empty and full at, for a share from its voltage alone.
+const EMPTY_MV: u32 = 3400;
+const FULL_MV: u32 = 4150;
+
+/// The battery's share as `gauge` says, unless it says nearly nothing while the cell's voltage,
+/// `millivolts`, says otherwise: then a share from the voltage. The Miyoo A30's gauge has read 2%
+/// at boot with the battery well charged, and a handheld that believes it powers off at once.
+pub fn trusted_percent(gauge: u8, millivolts: Option<u32>) -> u8 {
+    match millivolts {
+        Some(mv) if gauge < GAUGE_DOUBTED_BELOW && mv >= NOT_FLAT_MV => {
+            let share = (mv.min(FULL_MV) - EMPTY_MV) * 100 / (FULL_MV - EMPTY_MV);
+            share.max(u32::from(GAUGE_DOUBTED_BELOW)) as u8
+        }
+        _ => gauge,
+    }
+}
+
 fn read_number(path: &Path) -> Option<u32> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
@@ -605,6 +650,7 @@ impl Platform for DevicePlatform {
         };
         match backlight {
             Backlight::Class(dir) => write(dir.join("brightness"), value.to_string()),
+            Backlight::Lcdbl(file) => write(file.clone(), LCDBL_STEPS[step as usize].to_string()),
             Backlight::Dispdbg(dir) => {
                 write(dir.join("name"), "lcd0".to_string());
                 write(dir.join("command"), "setbl".to_string());
@@ -616,11 +662,24 @@ impl Platform for DevicePlatform {
 
     fn battery(&self) -> Option<Battery> {
         let dir = self.battery.as_ref()?;
-        let percent = read_number(&dir.join("capacity"))?;
-        Some(Battery {
-            percent: percent.min(100) as u8,
-            charge: charge_at(dir),
-        })
+        let gauge = read_number(&dir.join("capacity"))?.min(100) as u8;
+        let millivolts = read_number(&dir.join("voltage_now")).map(|uv| uv / 1000);
+        let charge = charge_at(dir);
+        // on the charger the cell reads higher than it holds: its voltage says nothing then, and
+        // the handheld never goes off for a flat battery while it charges anyway
+        let percent = match charge {
+            Charge::Charging | Charge::Full => gauge,
+            _ => trusted_percent(gauge, millivolts),
+        };
+        // said once for each gauge reading it is doubted at, not every time it is read
+        static DOUBTED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
+        if percent != gauge && DOUBTED.swap(gauge, std::sync::atomic::Ordering::Relaxed) != gauge {
+            eprintln!(
+                "omega-power: battery gauge says {gauge}% but the cell is at {} mV: {percent}%",
+                millivolts.unwrap_or(0)
+            );
+        }
+        Some(Battery { percent, charge })
     }
 
     fn charge(&self) -> Charge {

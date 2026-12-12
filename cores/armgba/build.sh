@@ -9,6 +9,14 @@ device_cflags="-mcpu=cortex-a53"
 device_ldflags="-static-libstdc++ -static-libgcc"
 # arqGBA (armGBA renamed); Arqulators' zlib built in, so the core asks BaseOS for no libz
 recipe="cmake -DCMAKE_BUILD_TYPE=Release -DARQ_GBA_JIT=ON -DARQ_GBA_SDL=OFF -DARQULATORS_STATIC_ZLIB=ON"
+a30_cmake=
+# CORE_TARGET=a30: for the Miyoo A30 instead (cores/a30/env.sh), with the recompiler's 32-bit
+# ARM backend, which CMake picks by the processor the toolchain file names
+if [ "${CORE_TARGET:-}" = a30 ]; then
+	. "$here/../a30/env.sh"
+	device_cflags="$a30_cflags"
+	a30_cmake="-DCMAKE_TOOLCHAIN_FILE=$a30_toolchain"
+fi
 
 usage() {
 	echo "usage: $0 stamp COMMIT | build COMMIT TARBALL WORKDIR OUT" >&2
@@ -21,6 +29,7 @@ sha256() {
 }
 
 stamp() {
+	if [ "${CORE_TARGET:-}" = a30 ]; then a30_stamp; fi
 	echo "commit=$1"
 	echo "source=https://github.com/Arqulation/arqGBA.git $1 with its submodules"
 	echo "recipe=$recipe"
@@ -57,8 +66,9 @@ build() {
 
 	apply_patches "$src"
 
+	if [ "${CORE_TARGET:-}" = a30 ]; then a30_check; fi
 	# shellcheck disable=SC2086
-	CFLAGS="$device_cflags" CXXFLAGS="$device_cflags" $recipe \
+	CFLAGS="$device_cflags" CXXFLAGS="$device_cflags" $recipe $a30_cmake \
 		-DCMAKE_SHARED_LINKER_FLAGS="$device_ldflags" \
 		-S "$src" -B "$work/build"
 	# at most 8 at once, as for DSperate: many compiles at once through qemu run out of memory

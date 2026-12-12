@@ -20,6 +20,9 @@ WPA_CLI="${AGS_WPA_CLI:-wpa_cli}"
 UDHCPC="${AGS_UDHCPC:-udhcpc}"
 IP="${AGS_IP:-ip}"
 TIMEDATECTL="${AGS_TIMEDATECTL:-timedatectl}"
+# The Miyoo A30 (a30.sh sets it): a udhcpc script of Emellie Slot's own sets the address,
+# route and DNS
+UDHCPC_SCRIPT="${AGS_UDHCPC_SCRIPT:-}"
 
 IFACE=wlan0
 UP_MARK="$RUN/omega-wifi.up"
@@ -93,6 +96,7 @@ dhcp_up() {
 	name="$(host_name)"
 	# BaseOS's default udhcpc script sets the address, route and DNS, and starts mDNS.
 	$UDHCPC -i "$IFACE" -R -T 2 -p "$DHCP_PID" ${name:+-x "hostname:$name"} \
+		${UDHCPC_SCRIPT:+-s "$UDHCPC_SCRIPT"} \
 		</dev/null >/dev/null 2>&1 &
 }
 

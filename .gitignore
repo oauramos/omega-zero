@@ -30,3 +30,8 @@
 # Playwright MCP snapshots and console logs from browser checks.
 /.playwright-mcp
 /screenshots/
+/target-a30
+/vendor-a30
+/target-docker
+/dist-a30
+/release-a30

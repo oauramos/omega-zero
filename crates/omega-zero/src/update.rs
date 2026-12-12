@@ -10,6 +10,11 @@
 //!
 //! All of it runs on a thread of its own, through the curl BaseOS ships; what it learns comes
 //! back as news the app takes each tick.
+//!
+//! The Miyoo A30 has a zip of its own in each release, `-a30.zip`, its card's `Emellie/` and
+//! `.tmp_update/`: fetched by the program itself (`--download`, the A30's curl cannot be counted
+//! on), unpacked with the unzip its `.tmp_update/a30/` brings, its `System/` swapped in by
+//! `a30.sh` as `launch_frontend.sh` does, and its `.tmp_update/` as well.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -19,6 +24,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::https::Https;
 use crate::json::Json;
 use crate::label_sync::{Curl, Http, SOFTNAME};
 
@@ -36,9 +42,32 @@ pub const DIR: &str = ".update";
 /// The file that says an unpacked update is whole and waiting, holding its tag.
 pub const READY: &str = "ready";
 
-/// The end of the card tree's zip among a release's files, and of its SHA-256's.
+/// The end of the card tree's zip among a release's files, and of its SHA-256's: the H700's.
 const ZIP_END: &str = "-h700.zip";
-const SHA_END: &str = "-h700.zip.sha256";
+/// The Miyoo A30's.
+pub const A30_ZIP_END: &str = "-a30.zip";
+
+/// Where the A30's zip carries its `.tmp_update/`, kept beside `.update/System` for `a30.sh`.
+pub const TMP_UPDATE: &str = ".tmp_update";
+
+/// Whether this is the Miyoo A30, whose releases are its own zip.
+pub fn on_a30() -> bool {
+    static A30: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *A30.get_or_init(|| {
+        omega_power::baseos_release()
+            .and_then(|r| r.target)
+            .is_some_and(|t| t == omega_power::MIYOO_A30)
+    })
+}
+
+/// The end of the zip this handheld takes from a release.
+fn zip_end() -> &'static str {
+    if on_a30() {
+        A30_ZIP_END
+    } else {
+        ZIP_END
+    }
+}
 
 /// How often a download in progress says how far it has got.
 const PROGRESS_MS: u64 = 250;
@@ -113,8 +142,9 @@ pub fn parse_release_page(body: &str) -> Option<Release> {
     let version = Version::parse(&number)?;
     let tag = version.tag();
     let zip_url = format!(
-        "https://github.com/{}/releases/download/{tag}/emellie-slot-{tag}{ZIP_END}",
-        repo()
+        "https://github.com/{}/releases/download/{tag}/emellie-slot-{tag}{}",
+        repo(),
+        zip_end()
     );
     Some(Release {
         version,
@@ -128,6 +158,13 @@ pub fn parse_release_page(body: &str) -> Option<Release> {
 /// The release in GitHub's reply about the latest one: none where its tag is not `es-x.y.z`
 /// or it lacks the card tree's zip or its SHA-256.
 pub fn parse_release(body: &str) -> Option<Release> {
+    parse_release_for(body, zip_end())
+}
+
+/// [`parse_release`] for the handheld whose zip ends in `zip_end`, its SHA-256 the same name
+/// and `.sha256`.
+pub fn parse_release_for(body: &str, zip_end: &str) -> Option<Release> {
+    let sha_end = format!("{zip_end}.sha256");
     let json = Json::parse(body)?;
     let version = Version::parse(json.get("tag_name")?.text()?)?;
     if !json.get("tag_name")?.text()?.starts_with(TAG_PREFIX) {
@@ -141,8 +178,8 @@ pub fn parse_release(body: &str) -> Option<Release> {
                 .is_some_and(|n| n.ends_with(end))
         })
     };
-    let zip = asset(ZIP_END)?;
-    let sha = asset(SHA_END)?;
+    let zip = asset(zip_end)?;
+    let sha = asset(&sha_end)?;
     let url = |a: &Json| a.get("browser_download_url")?.text().map(str::to_string);
     let notes = json
         .get("body")
@@ -358,13 +395,32 @@ pub trait Tools {
 }
 
 /// curl for the download, and the static 7-Zip PortMaster's bundle brings (System/ports/bin),
-/// else BusyBox's unzip, for the unpack.
+/// else BusyBox's unzip, for the unpack. On the Miyoo A30, the program itself fetches it and
+/// the unzip the card's `.tmp_update/a30/` brings unpacks it.
 pub struct CardTools {
     pub root: PathBuf,
 }
 
+impl CardTools {
+    /// The A30's own unzip: `root` is the card's `Emellie/`, `.tmp_update/` beside it.
+    fn a30_unzip(&self) -> PathBuf {
+        let card = self.root.parent().unwrap_or(&self.root);
+        card.join(TMP_UPDATE).join("a30/unzip")
+    }
+}
+
 impl Tools for CardTools {
     fn download(&mut self, url: &str, to: &Path) -> std::io::Result<Child> {
+        if on_a30() {
+            return Command::new(std::env::current_exe()?)
+                .arg("--download")
+                .arg(url)
+                .arg(to)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
         Command::new("curl")
             .args(["-s", "-f", "-L", "-m", "3600", "-A", SOFTNAME, "-o"])
             .arg(to)
@@ -377,7 +433,18 @@ impl Tools for CardTools {
 
     fn unpack(&mut self, zip: &Path, into: &Path) -> bool {
         let seven = self.root.join("System/ports/bin/7zzs");
-        let ran = if seven.exists() {
+        let a30_unzip = self.a30_unzip();
+        let ran = if on_a30() {
+            Command::new(&a30_unzip)
+                .arg("-q")
+                .arg("-o")
+                .arg(zip)
+                .arg("-d")
+                .arg(into)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+        } else if seven.exists() {
             Command::new(&seven)
                 .arg("x")
                 .arg("-y")
@@ -479,7 +546,20 @@ pub fn install(
         let _ = std::fs::remove_dir_all(&dir);
         return Err(Fail::Unpack);
     };
+    // the A30's zip carries the card's .tmp_update/ too (its updater and unzip), beside its
+    // Emellie/, for a30.sh to put in place with the System
+    let tmp_update = system
+        .parent()
+        .and_then(Path::parent)
+        .map(|card| card.join(TMP_UPDATE));
     if std::fs::rename(&system, dir.join("System")).is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(Fail::Unpack);
+    }
+    let moved = tmp_update
+        .filter(|t| t.join("updater").is_file())
+        .map(|t| std::fs::rename(t, dir.join(TMP_UPDATE)).is_ok());
+    if moved == Some(false) {
         let _ = std::fs::remove_dir_all(&dir);
         return Err(Fail::Unpack);
     }
@@ -490,6 +570,15 @@ pub fn install(
     )
     .map_err(|_| Fail::Unpack)?;
     Ok(())
+}
+
+/// How this handheld asks the web: the curl BaseOS ships, else (the A30) the program itself.
+fn http() -> Box<dyn Http> {
+    if on_a30() {
+        Box::new(Https)
+    } else {
+        Box::new(Curl)
+    }
 }
 
 /// Checks and installs on a thread of its own, one job at a time.
@@ -511,7 +600,7 @@ impl Worker {
                 for job in rx {
                     stopping.store(false, Ordering::Relaxed);
                     let said = match job {
-                        UpdateJob::Check => match check(&mut Curl) {
+                        UpdateJob::Check => match check(http().as_mut()) {
                             Ok(release) => UpdateNews::Checked(release),
                             Err(fail) => UpdateNews::Failed(fail),
                         },
@@ -521,7 +610,12 @@ impl Worker {
                                 let _ = tx.send(n);
                             };
                             match install(
-                                &root, &release, &mut Curl, &mut tools, &stopping, &mut tell,
+                                &root,
+                                &release,
+                                http().as_mut(),
+                                &mut tools,
+                                &stopping,
+                                &mut tell,
                             ) {
                                 Ok(()) => UpdateNews::Ready(release.version),
                                 Err(fail) => UpdateNews::Failed(fail),

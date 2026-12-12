@@ -153,6 +153,8 @@ fn the_slow_tick_actually_runs_the_power_off_policy_on_what_it_reads() {
     charge.store(1, Ordering::Relaxed);
     percent.store(3, Ordering::Relaxed);
     a.tick_ms(10_000);
+    // the critical reading, then the one a second later that confirms it
+    a.tick_ms(11_000);
     assert!(
         a.powering_off(),
         "the slow tick read a critical battery but never ran the power-off policy on it"

@@ -509,15 +509,28 @@ unsafe extern "C" fn video_refresh(
 }
 
 unsafe extern "C" fn audio_sample(left: i16, right: i16) {
-    with_host(|h| h.audio.extend_from_slice(&[left, right]));
+    if with_host(|h| h.audio.extend_from_slice(&[left, right])).is_none() {
+        stray_audio();
+    }
+}
+
+/// Says once that a core played sound off the thread running it, where it is lost.
+fn stray_audio() {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("omega-retro: the core sent sound from a thread not running it, dropped");
+    }
 }
 
 unsafe extern "C" fn audio_batch(data: *const i16, frames: usize) -> usize {
-    if !data.is_null() {
-        with_host(|h| {
+    if !data.is_null()
+        && with_host(|h| {
             h.audio
                 .extend_from_slice(std::slice::from_raw_parts(data, frames * 2))
-        });
+        })
+        .is_none()
+    {
+        stray_audio();
     }
     frames
 }
