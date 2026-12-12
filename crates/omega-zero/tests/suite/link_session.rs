@@ -337,10 +337,12 @@ fn a_critical_battery_reading_ends_a_live_session_instead_of_pausing_it() {
     a.begin_link(0);
     assert!(a.link_active());
 
-    a.on_battery(Battery {
-        percent: 3,
-        charge: Charge::Discharging,
-    });
+    for _ in 0..2 {
+        a.on_battery(Battery {
+            percent: 3,
+            charge: Charge::Discharging,
+        });
+    }
     assert!(
         !a.link_active(),
         "a critical battery reading must end a live session, not merely pause it"
@@ -486,7 +488,13 @@ fn a_critical_battery_reading_reaches_the_emulator_thread_too() {
 
     let (power, _) = panel_with_battery(d.path(), Duration::from_secs(300), 1, 3);
     s.app_mut().set_power(power);
-    step(&mut s, &mut now, None);
+    // the critical reading, then the one that confirms it
+    for _ in 0..200 {
+        step(&mut s, &mut now, None);
+        if !s.app().link_active() {
+            break;
+        }
+    }
 
     assert!(
         !s.app().link_active(),

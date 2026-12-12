@@ -463,9 +463,11 @@ fn a_flat_battery_slides_power_off_in_over_whatever_is_shown() {
     let going = Some(PowerScreen::Going(PowerChoice::PowerOff));
     let (_d, mut a) = on_shelf();
     a.on_battery(flat);
+    a.on_battery(flat);
     assert_eq!(power_slid(&a), (None, Dir::Deeper, going));
 
     let (_d, mut a) = in_a_game();
+    a.on_battery(flat);
     a.on_battery(flat);
     assert_eq!(power_slid(&a), (None, Dir::Deeper, going));
     let out = frame(&a);

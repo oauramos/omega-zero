@@ -70,6 +70,8 @@ pub(crate) const VOLUME_STEP: u8 = 5;
 const AUTOSAVE_MS: Millis = 60_000;
 
 const BATTERY_CRITICAL: u8 = 5;
+/// How soon a critical reading is read again, to confirm it, before the handheld goes off.
+const BATTERY_CONFIRM_MS: Millis = 1000;
 
 const BATTERY_POLL_MS: Millis = 10_000;
 
@@ -416,6 +418,8 @@ pub struct App {
     pub(crate) autosave_at: Millis,
     pub(crate) pending_save: Option<std::thread::JoinHandle<()>>,
     pub(crate) battery_at: Millis,
+    /// A critical reading waiting for a second to confirm it before the handheld goes off.
+    battery_low_seen: bool,
     pub(crate) charge_at: Millis,
     pub(crate) headphones: bool,
     pub(crate) headphones_at: Millis,
@@ -602,6 +606,7 @@ impl App {
             autosave_at: AUTOSAVE_MS,
             pending_save: None,
             battery_at: BATTERY_POLL_MS,
+            battery_low_seen: false,
             charge_at: CHARGE_POLL_MS,
             headphones: false,
             headphones_at: 0,
@@ -2040,7 +2045,11 @@ impl App {
         }
         if self.now() >= self.battery_at {
             self.battery_at = self.now() + BATTERY_POLL_MS;
-            self.battery = self.power.as_ref().and_then(|p| p.battery());
+            let read = self.power.as_ref().and_then(|p| p.battery());
+            if read != self.battery {
+                eprintln!("omega-zero: battery {read:?}");
+            }
+            self.battery = read;
             if let Some(b) = self.battery {
                 self.on_battery(b);
             }
@@ -3240,12 +3249,32 @@ impl App {
     }
 
     pub fn on_battery(&mut self, b: Battery) {
-        if b.percent > BATTERY_CRITICAL || self.powering_off {
+        if self.powering_off {
             return;
         }
-        if matches!(b.charge, Charge::Charging | Charge::Full) {
+        // a battery at nothing has already put the handheld out: a gauge that says 0 has not
+        // measured yet, as the Miyoo A30's may in its first seconds
+        let critical = b.percent <= BATTERY_CRITICAL
+            && b.percent > 0
+            && !matches!(b.charge, Charge::Charging | Charge::Full);
+        if !critical {
+            self.battery_low_seen = false;
             return;
         }
+        // one reading is not enough (spruceOS reads again too): the next, a second from now,
+        // has to say so as well
+        if !std::mem::replace(&mut self.battery_low_seen, true) {
+            eprintln!(
+                "omega-zero: battery at {}% ({:?}), reading it again",
+                b.percent, b.charge
+            );
+            self.battery_at = self.now() + BATTERY_CONFIRM_MS;
+            return;
+        }
+        eprintln!(
+            "omega-zero: battery at {}% ({:?}), powering off",
+            b.percent, b.charge
+        );
         self.flush_resume();
         self.begin_power_off();
     }
