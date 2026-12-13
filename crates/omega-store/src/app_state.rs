@@ -49,6 +49,9 @@ pub struct AppState {
     /// SSH is switched on: BaseOS's dev images start its server at boot, and it is left
     /// running unless this is off.
     pub ssh: bool,
+    /// Syncthing is switched on: it keeps the saves in step with other devices while the menus
+    /// are showing and a network is joined.
+    pub syncthing: bool,
     /// Bluetooth is switched on: omega-zero brings the radio up at boot, which BaseOS leaves
     /// blocked.
     pub bluetooth: bool,
@@ -89,6 +92,7 @@ impl Default for AppState {
             blue_filter: false,
             wifi: false,
             ssh: true,
+            syncthing: false,
             bluetooth: false,
             backdrop: None,
             backdrop_moving: true,
@@ -141,6 +145,7 @@ pub fn write_app_state(root: &Path, s: &AppState) -> std::io::Result<()> {
     );
     let mut text = text;
     text += &format!("home_at={}\n", s.home_at);
+    text += &format!("syncthing={}\n", if s.syncthing { "on" } else { "off" });
     if let Some(system) = s.system {
         text += &format!("system={}\n", platform_key(system));
     }
@@ -170,6 +175,7 @@ fn parse(text: &str) -> Option<AppState> {
     let mut blue_filter = None;
     let mut wifi = None;
     let mut ssh = None;
+    let mut syncthing = None;
     let mut bluetooth = None;
     let mut backdrop = None;
     let mut backdrop_moving = None;
@@ -200,6 +206,7 @@ fn parse(text: &str) -> Option<AppState> {
             "blue_filter" => blue_filter = flag(value),
             "wifi" => wifi = flag(value),
             "ssh" => ssh = on_off(value),
+            "syncthing" => syncthing = on_off(value),
             "bluetooth" => bluetooth = on_off(value),
             "backdrop" => backdrop = BackdropStyle::from_key(value),
             "backdrop_moving" => backdrop_moving = flag(value),
@@ -236,6 +243,7 @@ fn parse(text: &str) -> Option<AppState> {
         blue_filter: blue_filter.unwrap_or(fallback.blue_filter),
         wifi: wifi.unwrap_or(fallback.wifi),
         ssh: ssh.unwrap_or(fallback.ssh),
+        syncthing: syncthing.unwrap_or(fallback.syncthing),
         bluetooth: bluetooth.unwrap_or(fallback.bluetooth),
         backdrop,
         backdrop_moving: backdrop_moving.unwrap_or(fallback.backdrop_moving),

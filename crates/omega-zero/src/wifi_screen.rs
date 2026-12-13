@@ -457,15 +457,18 @@ pub enum Sel {
     Wifi,
     Clock,
     Ssh,
+    Syncthing,
     Network(Vec<u8>),
 }
 
-/// What a panel opened from one of NETWORK's rows by Y tells about: Wi-Fi, network time or SSH.
+/// What a panel opened from one of NETWORK's rows by Y tells about: Wi-Fi, network time, SSH or
+/// Syncthing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Topic {
     Wifi,
     Time,
     Ssh,
+    Syncthing,
 }
 
 impl Topic {
@@ -475,6 +478,7 @@ impl Topic {
             Sel::Wifi => Some(Topic::Wifi),
             Sel::Clock => Some(Topic::Time),
             Sel::Ssh => Some(Topic::Ssh),
+            Sel::Syncthing => Some(Topic::Syncthing),
             Sel::Network(_) => None,
         }
     }
@@ -485,6 +489,7 @@ impl Topic {
             Topic::Wifi => Sel::Wifi,
             Topic::Time => Sel::Clock,
             Topic::Ssh => Sel::Ssh,
+            Topic::Syncthing => Sel::Syncthing,
         }
     }
 }
@@ -527,6 +532,8 @@ pub enum Outcome {
     Info(Topic),
     /// Switch SSH on or off.
     SwitchSsh(bool),
+    /// Switch Syncthing on or off.
+    SwitchSyncthing(bool),
 }
 
 /// A row of the NETWORK panel, as a kit row shows it.
@@ -574,11 +581,14 @@ pub struct NetworkView {
 }
 
 impl WifiScreen {
-    fn rows(&self, wifi: &Wifi) -> Vec<Sel> {
+    fn rows(&self, wifi: &Wifi, sync: Option<bool>) -> Vec<Sel> {
         let mut rows = vec![Sel::Wifi];
         if wifi.enabled() {
             rows.push(Sel::Clock);
             rows.push(Sel::Ssh);
+            if sync.is_some() {
+                rows.push(Sel::Syncthing);
+            }
             rows.extend(wifi.entries().into_iter().map(|e| Sel::Network(e.ssid)));
         }
         rows
@@ -609,13 +619,21 @@ impl WifiScreen {
         wifi.entries().into_iter().find(|e| e.ssid == *ssid)
     }
 
-    /// Takes a press, with SSH `ssh_on` or not.
-    pub fn input(&mut self, wifi: &mut Wifi, ssh_on: bool, action: Action, now: Millis) -> Outcome {
+    /// Takes a press, with SSH `ssh_on` or not, and Syncthing `sync` on or off, or None when the
+    /// card has none to switch.
+    pub fn input(
+        &mut self,
+        wifi: &mut Wifi,
+        ssh_on: bool,
+        sync: Option<bool>,
+        action: Action,
+        now: Millis,
+    ) -> Outcome {
         if self.typing.is_some() {
             self.type_input(wifi, action, now);
             return Outcome::Stay;
         }
-        let rows = self.rows(wifi);
+        let rows = self.rows(wifi, sync);
         let at = self.settle(&rows, wifi);
         let mut outcome = Outcome::Stay;
         match action {
@@ -631,6 +649,9 @@ impl WifiScreen {
             Action::GbaDown(Btn::Left | Btn::Right | Btn::A) if self.sel == Sel::Ssh => {
                 outcome = Outcome::SwitchSsh(!ssh_on)
             }
+            Action::GbaDown(Btn::Left | Btn::Right | Btn::A) if self.sel == Sel::Syncthing => {
+                outcome = Outcome::SwitchSyncthing(!sync.unwrap_or(false))
+            }
             Action::GbaDown(Btn::A) => self.pick(wifi, now),
             // on NETWORK's rows Y opens the row's panel, on a saved network it forgets it
             Action::GbaDown(Btn::Y) => match Topic::of(&self.sel) {
@@ -644,7 +665,7 @@ impl WifiScreen {
             Action::GbaDown(Btn::X) => wifi.scan(),
             _ => {}
         }
-        let rows = self.rows(wifi);
+        let rows = self.rows(wifi, sync);
         self.settle(&rows, wifi);
         outcome
     }
@@ -721,9 +742,10 @@ impl WifiScreen {
         Topic::of(&self.sel).is_some()
     }
 
-    /// What the modal shows, with SSH `ssh_on` or not.
-    pub fn view(&mut self, wifi: &Wifi, ssh_on: bool) -> NetworkView {
-        let rows = self.rows(wifi);
+    /// What the modal shows, with SSH `ssh_on` or not, and Syncthing `sync` on or off, or None
+    /// when the card has none.
+    pub fn view(&mut self, wifi: &Wifi, ssh_on: bool, sync: Option<bool>) -> NetworkView {
+        let rows = self.rows(wifi, sync);
         let at = self.settle(&rows, wifi);
         let settings = settings_of(&rows);
         let notes = wifi.notes();
@@ -741,6 +763,12 @@ impl WifiScreen {
                 Sel::Ssh => SettingLine {
                     label: "SSH",
                     value: on_off(ssh_on),
+                    carets: true,
+                    opens: false,
+                },
+                Sel::Syncthing => SettingLine {
+                    label: "SYNCTHING",
+                    value: on_off(sync.unwrap_or(false)),
                     carets: true,
                     opens: false,
                 },

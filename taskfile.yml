@@ -27,6 +27,11 @@ vars:
   # The mali-fbdev SDL2 DSperate draws to fb0 through (BaseOS's own cannot reach the panel), and
   # the libsamplerate it needs, taken from a spruceOS checkout, which builds them for the H700
   SPRUCE: '{{.SPRUCE | default "../spruceOS"}}'
+  # Syncthing, which the card's saves are kept in step with: the official binaries, checked
+  # against these SHA-256 sums (the release's own sha256sum.txt.asc) before they are used
+  SYNCTHING_VERSION: v2.2.0
+  SYNCTHING_SHA256_ARM64: b318c3e4952685cc339587a5039a704e5f6c74fe39dd734b5623306f83ae4a36
+  SYNCTHING_SHA256_ARM: 0a847131e3e4f7667c4b4850c92efd89956252173e6b10a8c214cd1fbf5a02aa
   # Files for the card beyond the build (Overlays/, Config/...), copied over dist-device
   SD_EXTRAS: '{{.SD_EXTRAS | default "../sd-extras"}}'
   # ScreenScraper's developer key for the device build, a shell file exporting OMEGA_SS_DEVID and
@@ -827,6 +832,38 @@ tasks:
             cc -shared -fPIC -O2 -o vendor/pico8/libsdl_sensor_shim.so cores/pico8/sdl-sensor-shim.c -ldl
       - file vendor/pico8/libsdl_sensor_shim.so | grep -q aarch64
 
+  vendor:syncthing:
+    desc: >-
+      Download Syncthing's official binaries, arm64 for the H700 and arm for the Miyoo A30, and
+      check each against its pinned SHA-256: vendor/syncthing/{arm64,arm}/syncthing, with the
+      license beside them
+    run: once
+    status:
+      - test "$(cat vendor/syncthing/version)" = "{{.SYNCTHING_VERSION}}"
+      - test -f vendor/syncthing/arm64/syncthing
+      - test -f vendor/syncthing/arm/syncthing
+      - test -f vendor/syncthing/arm64/LICENSE.txt
+    cmds:
+      - |
+        set -euo pipefail
+        version="{{.SYNCTHING_VERSION}}"
+        rm -rf vendor/syncthing
+        mkdir -p vendor/syncthing
+        for pair in arm64:{{.SYNCTHING_SHA256_ARM64}} arm:{{.SYNCTHING_SHA256_ARM}}; do
+          arch="${pair%%:*}" sha="${pair#*:}"
+          name="syncthing-linux-$arch-$version"
+          curl -fsSL -o "vendor/syncthing/$name.tar.gz" \
+            "https://github.com/syncthing/syncthing/releases/download/$version/$name.tar.gz"
+          echo "$sha  vendor/syncthing/$name.tar.gz" | sha256sum -c -
+          mkdir -p "vendor/syncthing/$arch"
+          tar -xzf "vendor/syncthing/$name.tar.gz" -C "vendor/syncthing/$arch" --strip-components=1 \
+            "$name/syncthing" "$name/LICENSE.txt"
+        done
+        file vendor/syncthing/arm64/syncthing | grep -q aarch64
+        file vendor/syncthing/arm/syncthing | grep -q 'ARM, EABI5'
+        echo "$version" > vendor/syncthing/version
+      - 'echo "staged vendor/syncthing {{.SYNCTHING_VERSION}}"'
+
   cores:device:
     desc: >-
       Build every core the device bundle ships, mGBA, gpSP, armGBA, Snes9x, Supafaust, pcsx_rearmed,
@@ -1149,7 +1186,7 @@ tasks:
       contents copied there); an update is EmellieSlot.zip put on the root of a card that has
       it, which .tmp_update/updater unpacks at the next boot. Nothing from spruceOS: its cores,
       its unzip and its stick are Emellie Slot's own
-    deps: [cores:a30, build:a30, vendor:unzip:a30]
+    deps: [cores:a30, build:a30, vendor:unzip:a30, vendor:syncthing]
     vars:
       OUT: '{{.OUT | default "dist-a30"}}'
       ZIP: '{{.ZIP | default "release-a30/EmellieSlot.zip"}}'
@@ -1170,6 +1207,15 @@ tasks:
         done
       - cp -r licenses {{.OUT}}/Emellie/System/licenses
       - cp vendor-a30/unzip-LICENSE {{.OUT}}/Emellie/System/licenses/unzip-Info-ZIP.txt
+      - |
+        set -eu
+        # Syncthing, which keeps the saves in step (Settings > Network > SYNCTHING)
+        mkdir -p {{.OUT}}/Emellie/System/syncthing
+        cp vendor/syncthing/arm/syncthing {{.OUT}}/Emellie/System/syncthing/syncthing
+        chmod 755 {{.OUT}}/Emellie/System/syncthing/syncthing
+        cp vendor/syncthing/arm/LICENSE.txt {{.OUT}}/Emellie/System/licenses/syncthing-LICENSE.txt
+        printf 'Syncthing {{.SYNCTHING_VERSION}} is MPL-2.0 (syncthing-LICENSE.txt), unchanged.\nIts source: https://github.com/syncthing/syncthing/tree/{{.SYNCTHING_VERSION}}\n' \
+          > {{.OUT}}/Emellie/System/licenses/syncthing-source.txt
       - |
         set -euo pipefail
         # the cores' source, build stamps and patches beside them, as on the H700's card
@@ -1214,7 +1260,13 @@ tasks:
 
   dist:device:
     desc: Build the SD2 tree for an H700 device, OUT defaults to ./dist-device
-    deps: [cores:device, build:device, vendor:portmaster, vendor:sdl2-name, vendor:pico8]
+    deps:
+      - cores:device
+      - build:device
+      - vendor:portmaster
+      - vendor:sdl2-name
+      - vendor:pico8
+      - vendor:syncthing
     vars:
       OUT: '{{.OUT | default "dist-device"}}'
     cmds:
@@ -1259,6 +1311,16 @@ tasks:
           cp "vendor/${lib}_libretro.so" {{.OUT}}/System/
         done
       - cp -r licenses {{.OUT}}/System/licenses
+      - |
+        set -eu
+        # Syncthing, which keeps the saves in step (Settings > Network > SYNCTHING): MPL-2.0, so
+        # its license and where its source is ship beside it
+        mkdir -p {{.OUT}}/System/syncthing
+        cp vendor/syncthing/arm64/syncthing {{.OUT}}/System/syncthing/syncthing
+        chmod 755 {{.OUT}}/System/syncthing/syncthing
+        cp vendor/syncthing/arm64/LICENSE.txt {{.OUT}}/System/licenses/syncthing-LICENSE.txt
+        printf 'Syncthing {{.SYNCTHING_VERSION}} is MPL-2.0 (syncthing-LICENSE.txt), unchanged.\nIts source: https://github.com/syncthing/syncthing/tree/{{.SYNCTHING_VERSION}}\n' \
+          > {{.OUT}}/System/licenses/syncthing-source.txt
       - |
         set -euo pipefail
         sha="$(cat vendor/gpsp-src.sha)"

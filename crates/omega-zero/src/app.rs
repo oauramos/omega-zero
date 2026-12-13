@@ -48,6 +48,7 @@ use crate::screens::lone::Lone;
 use crate::screens::power::{PowerScreen, PowerSlide};
 use crate::ssh::{ssh_server, Ssh};
 use crate::start_notice::StartNotice;
+use crate::syncthing::{sync_daemon, want as sync_want, Syncthing};
 use crate::video_mode::{self, VideoMode};
 use crate::wifi::{wifi_jobs, WifiJobs};
 use crate::wifi_screen::{Summary, Watch, Wifi, WifiScreen};
@@ -429,6 +430,7 @@ pub struct App {
     pub(crate) radio: Box<dyn RadioJobs>,
     pub(crate) wifi: Wifi,
     pub(crate) ssh: Ssh,
+    pub(crate) syncthing: Syncthing,
     pub(crate) network_faces: Option<omega_ui::network::NetworkFaces>,
     pub(crate) info_faces: Option<omega_ui::network::InfoFaces>,
     pub(crate) controls_panel: Option<Lone>,
@@ -500,6 +502,7 @@ impl App {
             radio: radio_jobs(),
             wifi: Wifi::new(wifi_jobs()),
             ssh: Ssh::new(ssh_server()),
+            syncthing: Syncthing::new(sync_daemon()),
             network_faces: None,
             info_faces: None,
             controls_panel: None,
@@ -633,6 +636,7 @@ impl App {
         app.come_back_to_place();
         app.wifi.start(app.state.wifi);
         app.ssh.start(app.state.ssh, Some(root));
+        app.syncthing.attach(root);
         app.bluetooth.start(app.state.bluetooth);
         app.labels = Labels::new(label_jobs(root), Account::load(root));
         app.updates = crate::update::Updates::new(crate::update::update_jobs(root));
@@ -1255,6 +1259,7 @@ impl App {
     }
 
     pub fn restart(&mut self) {
+        self.syncthing.stop();
         self.settle_saves();
         if let Some(power) = &mut self.power {
             power.restart();
@@ -1390,6 +1395,7 @@ impl App {
     }
 
     pub fn poweroff(&mut self) {
+        self.syncthing.stop();
         self.persist();
         self.settle_saves();
         if let Some(power) = &mut self.power {
@@ -1615,6 +1621,20 @@ impl App {
             | Phase::Update => Watch::Glance,
             _ => Watch::Idle,
         }
+    }
+
+    /// A menu is showing, which is no game open, going in or out, nor the handheld dozing or
+    /// going down: where Syncthing may run.
+    pub(crate) fn in_menu(&self) -> bool {
+        !self.shutting_down()
+            && !matches!(
+                self.phase,
+                Phase::Inserting { .. }
+                    | Phase::Playing { .. }
+                    | Phase::Ejecting { .. }
+                    | Phase::Polaroids { .. }
+                    | Phase::Doze { .. }
+            )
     }
 
     /// Wi-Fi has a network joined.
@@ -2053,6 +2073,10 @@ impl App {
         self.wifi.tick(now, watch);
         self.bluetooth.tick(now, self.bluetooth_watch());
         self.ssh.tick(now, self.state.ssh);
+        self.syncthing.tick(
+            now,
+            sync_want(self.state.syncthing, self.online(), self.in_menu()),
+        );
         self.labels.tick();
         self.take_labels();
         self.take_updates();
@@ -2166,6 +2190,7 @@ impl App {
         let (Some(root), Some(h)) = (self.root.clone(), self.handoff.clone()) else {
             return false;
         };
+        self.syncthing.stop();
         self.settle_saves();
         match h.write(&root) {
             Ok(path) => {

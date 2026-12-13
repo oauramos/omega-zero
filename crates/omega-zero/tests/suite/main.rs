@@ -104,6 +104,7 @@ mod ssh;
 mod ssh_password;
 mod start_notice;
 mod swap;
+mod syncthing;
 mod systems;
 mod thumb;
 mod toast;

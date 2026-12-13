@@ -425,6 +425,7 @@ impl App {
 
     /// Settles everything to the card before Emellie Slot leaves for an update.
     pub fn leave_for_update(&mut self) {
+        self.syncthing.stop();
         self.settle_saves();
         self.persist();
     }

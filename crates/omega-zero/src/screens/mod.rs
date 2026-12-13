@@ -19,5 +19,6 @@ pub mod power;
 pub mod settings;
 pub mod shelf;
 pub mod ssh;
+pub mod syncthing;
 pub mod systems;
 pub mod update;

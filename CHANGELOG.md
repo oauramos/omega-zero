@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Syncthing keeps the saves in step with a computer and the other handhelds on the same Wi-Fi.
+  Settings → Network has a SYNCTHING row, off until switched on, when the card has the program
+  (Syncthing v2.2.0 ships in System/syncthing). Y on the row shows the address, user, password
+  and ID to pair a computer from its browser at `http://IP:8384`. The Saves folder and each
+  game's `resume.state` are shared (folders `emellie-saves` and `emellie-states`). It runs only
+  in the menus with a network joined, 15 seconds after the menu starts at the earliest: it is
+  frozen the moment a game goes in, with no network or while the handheld dozes, and killed
+  without waiting when it is switched off, the handheld goes down or an update is installed.
+
 ## es-1.1.18 (2026-12-12)
 
 - The DS card is redrawn after the card's own lines, NINTENDO DS on its top band, and its label

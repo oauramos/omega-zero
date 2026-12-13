@@ -1,5 +1,5 @@
-//! Network, opened from Settings: switching Wi-Fi, network time and SSH, Y on each for its
-//! panel, and the networks in reach, looked for when X asks.
+//! Network, opened from Settings: switching Wi-Fi, network time, SSH and Syncthing, Y on each
+//! for its panel, and the networks in reach, looked for when X asks.
 
 use omega_input::Action;
 use omega_ui::kit::bar::Hint;
@@ -14,11 +14,12 @@ use crate::wifi_screen::{NetworkView, Outcome as WifiOutcome, Typing, WifiScreen
 impl App {
     pub(crate) fn network_input(&mut self, action: Action) {
         let now = self.now();
+        let sync = self.sync_row();
         let Phase::Network(screen) = &mut self.phase else {
             return;
         };
         let before = screen.clone();
-        let outcome = screen.input(&mut self.wifi, self.state.ssh, action, now);
+        let outcome = screen.input(&mut self.wifi, self.state.ssh, sync, action, now);
         // the passphrase's keyboard slides in over the list and away again
         match (before.typing.is_some(), screen.typing.is_some()) {
             (false, true) => self.slide_from(Phase::Network(before), Dir::Deeper),
@@ -34,6 +35,7 @@ impl App {
             ),
             WifiOutcome::Info(topic) => self.open_info(topic),
             WifiOutcome::SwitchSsh(on) => self.set_ssh(on),
+            WifiOutcome::SwitchSyncthing(on) => self.set_syncthing(on),
             WifiOutcome::Stay => {}
         }
         if self.state.wifi != self.wifi.enabled() {
@@ -44,9 +46,10 @@ impl App {
 
     /// What the Network modal shows, while it is open and not taking a passphrase.
     pub fn network_view(&mut self) -> Option<NetworkView> {
+        let sync = self.sync_row();
         match &mut self.phase {
             Phase::Network(screen) if screen.typing.is_none() => {
-                Some(screen.view(&self.wifi, self.state.ssh))
+                Some(screen.view(&self.wifi, self.state.ssh, sync))
             }
             _ => None,
         }

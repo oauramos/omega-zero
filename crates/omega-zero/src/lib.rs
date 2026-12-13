@@ -51,6 +51,7 @@ pub mod spruce;
 pub mod state_prompt;
 pub mod ssh;
 pub mod start_notice;
+pub mod syncthing;
 pub mod thumb;
 pub mod update;
 pub mod video_mode;

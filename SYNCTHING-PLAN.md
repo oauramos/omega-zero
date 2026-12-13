@@ -1,6 +1,6 @@
 # Plan: Syncthing en Emellie Slot
 
-Rama: `syncthing` (desde `main` en `11f3a7a`). Estado: diseño cerrado, **sin código todavía**.
+Rama: `syncthing` (desde `main` en `11f3a7a`). Estado: implementado en la rama (pasos 1 a 5); falta la prueba en la consola (paso 6).
 
 ## Objetivo
 

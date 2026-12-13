@@ -1,6 +1,7 @@
 //! The panels Y opens from Network's NETWORK rows, each a lone panel of lines with a note under
 //! them: WI-FI, the network joined and how the handheld is known on it; NETWORK TIME, whether
-//! a time server has set the clock and what it says; and SSH, how to log in from a computer.
+//! a time server has set the clock and what it says; SSH, how to log in from a computer; and
+//! SYNCTHING, how to pair a computer with it.
 //! The rows themselves only switch each one on and off. B goes back to the row.
 //!
 //! While there is nothing to tell (Wi-Fi off, say) a panel has no lines, only a note saying
@@ -24,6 +25,7 @@ pub enum InfoScreen {
     Wifi,
     Time,
     Ssh(SshScreen),
+    Syncthing,
 }
 
 impl InfoScreen {
@@ -32,6 +34,7 @@ impl InfoScreen {
             InfoScreen::Wifi => Topic::Wifi,
             InfoScreen::Time => Topic::Time,
             InfoScreen::Ssh(_) => Topic::Ssh,
+            InfoScreen::Syncthing => Topic::Syncthing,
         }
     }
 }
@@ -155,6 +158,7 @@ impl App {
                 on: self.state.ssh,
                 trouble: self.ssh.trouble(),
             }),
+            Topic::Syncthing => InfoScreen::Syncthing,
         };
         self.go(Phase::Info(screen), Dir::Deeper);
     }
@@ -181,6 +185,7 @@ impl App {
             InfoScreen::Wifi => wifi_view(&self.wifi),
             InfoScreen::Time => time_view(&self.wifi, self.wall_secs(), self.state.utc_offset_min),
             InfoScreen::Ssh(ssh) => ssh.view(self.wifi.status()),
+            InfoScreen::Syncthing => self.syncthing_view(),
         })
     }
 
