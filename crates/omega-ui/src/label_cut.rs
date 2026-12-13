@@ -68,14 +68,12 @@ pub(crate) fn label_art(scan: &Path, w: u32, h: u32, platform: Platform) -> Opti
 }
 
 /// The scan at `scan` covering `w` by `h`, every system's scaled to the nearest pixel, never
-/// smoothed, as the carts' pixel art is: a DS scan of the whole sticker only by the rows of its
-/// art, the card's own band being drawn over it; a Mega Drive scan whole, drawn to the recess's
+/// smoothed, as the carts' pixel art is: a Mega Drive scan whole, drawn to the recess's
 /// shape, as its sticker is printed to fill it: covered, its title and foot were cut. A PICO-8
 /// label, pixel art, is the whole face, none of it cut off: a label of the cart's own 160 by 205
 /// is each of its pixels a two by two block.
 fn cover(scan: &Path, w: u32, h: u32, platform: Platform) -> Option<Vec<u8>> {
     match platform {
-        Platform::Nds => art::cover_rows_nearest(scan, w, h, crate::models::nds::art_rows),
         Platform::Md | Platform::Pico8 => art::stretch_nearest(scan, w, h),
         _ => art::cover_nearest(scan, w, h),
     }
