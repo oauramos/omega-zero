@@ -532,7 +532,7 @@ impl Session {
     }
 }
 
-pub(crate) fn trace() -> bool {
+pub fn trace() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("OMEGA_TRACE").is_some())
 }

@@ -1244,7 +1244,10 @@ tasks:
         # never in it, so an update leaves them be
         mkdir -p "$(dirname {{.ZIP}})"
         out="$(cd "$(dirname {{.ZIP}})" && pwd)/$(basename {{.ZIP}})"
-        cd {{.OUT}} && zip -q -r -X "$out" .tmp_update Emellie
+        # Info-ZIP takes ZIP and ZIPOPT from the environment as options of its own: CI sets ZIP
+        # to the zip's name, which made zip write it inside OUT under that name instead
+        cd {{.OUT}} && env -u ZIP -u ZIPOPT zip -q -r -X "$out" .tmp_update Emellie
+        test -f "$out"
       - 'echo "A30 card at {{.OUT}}, its zip at {{.ZIP}}"'
 
   bench:device:

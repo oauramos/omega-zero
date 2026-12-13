@@ -361,3 +361,43 @@ fn before_its_first_frame_a_console_game_is_laid_out_for_its_usual_picture() {
         }
     }
 }
+
+#[test]
+fn on_the_miyoo_a30_a_nes_snes_or_mega_drive_game_is_4_3_at_a_whole_scale_of_its_lines() {
+    use omega_zero::video_mode::{console_screen_shaped, TvShape};
+    for (platform, frame, rect) in [
+        (Platform::Nes, (256, 240), [0.0, 0.0, 640.0, 480.0]),
+        (Platform::Snes, (256, 224), [22.0, 16.0, 597.0, 448.0]),
+        (Platform::Snes, (512, 448), [22.0, 16.0, 597.0, 448.0]),
+        (Platform::Snes, (256, 239), [2.0, 1.0, 637.0, 478.0]),
+        (Platform::Md, (320, 224), [22.0, 16.0, 597.0, 448.0]),
+        (Platform::Md, (256, 224), [22.0, 16.0, 597.0, 448.0]),
+        (Platform::Md, (320, 240), [0.0, 0.0, 640.0, 480.0]),
+    ] {
+        let s = console_screen_shaped(
+            Canvas::FOUR_THREE,
+            platform,
+            VideoMode::Actual,
+            frame,
+            TvShape::FourThreeWhole,
+        );
+        assert_eq!(s.view.rect, rect, "{platform:?} {frame:?}");
+        assert_eq!(s.view.filter, Filter::Sharp);
+    }
+    // stretched, and the PlayStation, are as on every other handheld
+    for (platform, mode) in [
+        (Platform::Snes, VideoMode::Stretch),
+        (Platform::Ps1, VideoMode::Actual),
+    ] {
+        let shaped = console_screen_shaped(
+            Canvas::FOUR_THREE,
+            platform,
+            mode,
+            (256, 224),
+            TvShape::FourThreeWhole,
+        );
+        let square =
+            console_screen_shaped(Canvas::FOUR_THREE, platform, mode, (256, 224), TvShape::Square);
+        assert_eq!(shaped, square, "{platform:?} {mode:?}");
+    }
+}

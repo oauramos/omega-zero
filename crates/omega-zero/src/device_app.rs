@@ -160,7 +160,14 @@ pub fn run() {
         .name("omega-bootlogo".into())
         .spawn(move || omega_zero::bootlogo::refresh(&card));
     let mut drawn = false;
-    frontend.drive_emulator();
+    // On the H700 each present runs the core's frame and waits for it before drawing it. The
+    // Miyoo A30's GPU can hardly draw a frame in one refresh, and the core's frame on top of
+    // it made presents of 18-21 ms: games at 50 fps, the sound starved. There the core keeps
+    // its own 60 Hz clock and the sound's, and each present draws whatever frame is newest,
+    // a frame now and then shown twice or not at all, as RetroArch's threaded video does
+    if !omega_zero::update::on_a30() {
+        frontend.drive_emulator();
+    }
     let mut pacer = Pacer::new();
     let (mut frames, mut missed, mut early) = (0u32, 0u32, 0u32);
     loop {
@@ -196,7 +203,7 @@ pub fn run() {
         let swap_took = swap.elapsed();
         omega_zero::latency::swapped(swap_took.as_secs_f64() * 1000.0);
         let dropped = pacer.swapped(work, swap_took > Duration::from_millis(1));
-        if omega_zero::latency::tracing() {
+        if omega_zero::latency::tracing() || omega_zero::session::trace() {
             frames += 1;
             missed += u32::from(dropped);
             early += u32::from(swap_took > pacer.period / 2);

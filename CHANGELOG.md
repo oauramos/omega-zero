@@ -11,6 +11,20 @@
   frozen the moment a game goes in, with no network or while the handheld dozes, and killed
   without waiting when it is switched off, the handheld goes down or an update is installed.
 
+## es-1.1.19 (2026-12-13)
+
+- Shelves with many games open at once: only the carts in view, and a few either side, are drawn,
+  the rest as they scroll near. The Miyoo A30's SNES shelf of 348 games used to hold the screen
+  for seconds.
+- The DS card shows the whole sticker of its label scan in its recess, NINTENDO DS band and foot
+  strip included, with no band of its own drawn over it.
+- Miyoo A30: a PICO-8 cart no longer switches the A30 off at every start. Nothing on the A30
+  runs PICO-8 yet, so the cart stays on its shelf.
+- Miyoo A30: PlayStation games run at full speed, with steady sound; the CPU is held at full
+  speed while any game is loaded.
+- Miyoo A30: FCEUmm opens NES games again.
+- Miyoo A30: NES, SNES and Mega Drive games are drawn 4:3 at a whole scale of their lines.
+
 ## es-1.1.18 (2026-12-12)
 
 - The DS card is redrawn after the card's own lines, NINTENDO DS on its top band, and its label
