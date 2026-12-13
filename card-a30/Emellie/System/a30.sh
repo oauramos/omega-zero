@@ -44,8 +44,8 @@ killall MtpDaemon 2>/dev/null
 # the face buttons in the order the keys are read
 echo L,L2,R,R2,X,A,B,Y > /sys/module/gpio_keys_polled/parameters/button_config
 
-# the CPU: the stock ondemand governor up to 1.344 GHz, held there (spruceOS's performance mode)
-# only while a core that needs it is loaded
+# the CPU: the stock ondemand governor up to 1.344 GHz in the menu, held there (spruceOS's
+# performance mode) while any game is loaded: ondemand alone left even the NES slow
 CPU=/sys/devices/system/cpu
 GOV=$CPU/cpu0/cpufreq/scaling_governor
 for c in 1 2 3; do echo 1 > $CPU/cpu$c/online; done
@@ -54,8 +54,7 @@ echo 1344000 > $CPU/cpu0/cpufreq/scaling_max_freq
 (
 	while sleep 2; do
 		pid=$(pidof emellie-slot)
-		if [ -n "$pid" ] && grep -qE '(mgba|armgba|pcsx_rearmed|snes9x|mednafen_supafaust)_libretro' \
-			/proc/$pid/maps 2>/dev/null; then
+		if [ -n "$pid" ] && grep -q '_libretro\.so' /proc/$pid/maps 2>/dev/null; then
 			gov=performance
 		else
 			gov=ondemand
