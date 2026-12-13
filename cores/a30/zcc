@@ -2,6 +2,9 @@
 # zig cc / zig c++ for the Miyoo A30: a Cortex-A7, hard-float with NEON, on glibc 2.17. C++
 # takes zig's libc++, linked into the core itself, so a core asks the A30 for no libstdc++.
 # Flags meant for gcc that zig's clang refuses or that would undo the target are dropped.
+# Files are opened with 64-bit offsets: zig 0.13's stat, fstat and lstat stubs for 32-bit ARM
+# hand glibc 2.17's __xstat version 0, not ARM's 3, and it answers every call EINVAL (FCEUmm
+# then found no game). Their 64-bit stubs reach __xstat64, which takes any version.
 case "$(basename "$0")" in
 *++) mode=c++ ;;
 *) mode=cc ;;
@@ -17,4 +20,4 @@ for a; do
 	esac
 	set -- "$@" "$a"
 done
-exec zig "$mode" -target arm-linux-gnueabihf.2.17 -mcpu=cortex_a7 -mfpu=neon-vfpv4 -mfloat-abi=hard "$@"
+exec zig "$mode" -target arm-linux-gnueabihf.2.17 -mcpu=cortex_a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -D_FILE_OFFSET_BITS=64 "$@"

@@ -915,3 +915,45 @@ fn each_snes_shell_is_backed_by_its_own_shadow() {
          backed by their own shell"
     );
 }
+
+#[test]
+fn only_the_carts_near_the_picked_one_want_faces_and_the_row_goes_round() {
+    let mut s = shelf_with(300);
+    s.select(1);
+    assert_eq!(s.faceless_near(2), [1, 2, 0, 3, 299]);
+    s.set_face(2, TexId::from_raw(2));
+    s.set_face(299, TexId::from_raw(299));
+    assert_eq!(s.faceless_near(2), [1, 0, 3]);
+    assert!(!s.has_faces());
+    assert_eq!(
+        s.find("Game 2").and_then(|(_, f)| f),
+        Some(TexId::from_raw(2))
+    );
+    assert_eq!(s.find("Game 5").and_then(|(_, f)| f), None);
+}
+
+#[test]
+fn carts_scrolled_away_give_their_faces_back() {
+    let mut s = shelf_with(300);
+    for i in 0..=4 {
+        s.set_face(i, TexId::from_raw(100 + i));
+    }
+    s.select(3);
+    assert_eq!(s.reach(0), 3);
+    assert_eq!(s.faces_beyond(2), [TexId::from_raw(100)]);
+    assert_eq!(s.face_at(0), None);
+    assert_eq!(s.face_at(1), Some(TexId::from_raw(101)));
+    assert_eq!(
+        s.take_faces(),
+        (101..=104).map(TexId::from_raw).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_short_row_lists_each_faceless_cart_once() {
+    let mut s = shelf_with(3);
+    s.select(0);
+    assert_eq!(s.faceless_near(5), [0, 1, 2]);
+    let one = shelf_with(1);
+    assert_eq!(one.faceless_near(3), [0]);
+}

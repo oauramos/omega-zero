@@ -25,7 +25,7 @@ pub fn stretch_nearest(path: &Path, w: u32, h: u32) -> Option<Vec<u8>> {
 }
 
 /// As [`cover`], of only the rows `rows` gives as a share of the picture's height, top to foot,
-/// for its size: a DS label scan of the whole sticker keeps the rows of its art.
+/// for its size.
 pub fn cover_rows(
     path: &Path,
     w: u32,
@@ -39,16 +39,6 @@ pub fn cover_rows(
 /// label scaled this way keeps hard edges, as the carts' pixel art does.
 pub fn cover_nearest(path: &Path, w: u32, h: u32) -> Option<Vec<u8>> {
     cover_rows_by(path, w, h, |_, _| (0.0, 1.0), true)
-}
-
-/// As [`cover_rows`], each pixel the one of the picture's under its middle.
-pub fn cover_rows_nearest(
-    path: &Path,
-    w: u32,
-    h: u32,
-    rows: impl Fn(u32, u32) -> (f32, f32),
-) -> Option<Vec<u8>> {
-    cover_rows_by(path, w, h, rows, true)
 }
 
 fn cover_rows_by(

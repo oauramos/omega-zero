@@ -1,7 +1,9 @@
 //! Which shelf's carts need faces now, for the frontend to draw them only for the shelf in use
 //! rather than for every cart on the card at boot: the shelf in view while it is shown, a game
 //! in play included, and none on the menus. A face is about a quarter of a megabyte; a card of
-//! a thousand games used to keep them all.
+//! a thousand games used to keep them all. Within the shelf, only the carts near the picked one
+//! have faces: a shelf of hundreds used to draw and upload every one as it came into view,
+//! holding the screen up for seconds on the Miyoo A30.
 
 use omega_store::{Cart, Platform};
 use omega_ui::TexId;
@@ -101,6 +103,54 @@ impl App {
         if let Some(shelf) = self.keyed_mut(key) {
             shelf.set_faces(faces);
         }
+    }
+
+    /// The carts on `key`'s shelf no further than `reach` from the picked one that have no
+    /// face, the picked one first and then the nearest either way, each with its place on the
+    /// shelf and how far it is from the picked one.
+    pub fn faceless_near(&self, key: ShelfKey, reach: usize) -> Vec<(usize, usize, Cart)> {
+        let Some(shelf) = self.keyed(key) else {
+            return Vec::new();
+        };
+        shelf
+            .faceless_near(reach)
+            .into_iter()
+            .map(|i| (i, shelf.reach(i), shelf.carts[i].clone()))
+            .collect()
+    }
+
+    /// Where the cart `stem` of `platform` stands on `key`'s shelf when it has no face and is
+    /// no further than `reach` from the picked one: a face drawn for it is wanted there.
+    pub fn wants_face(
+        &self,
+        key: ShelfKey,
+        platform: Platform,
+        stem: &str,
+        reach: usize,
+    ) -> Option<usize> {
+        let shelf = self.keyed(key)?;
+        let i = shelf
+            .carts
+            .iter()
+            .position(|c| c.platform == platform && c.stem == stem)?;
+        (shelf.face_at(i).is_none() && shelf.reach(i) <= reach).then_some(i)
+    }
+
+    /// Gives the cart at `i` on `key`'s shelf its face, handing back the one it had, or `face`
+    /// itself when the shelf is gone.
+    pub fn set_face_at(&mut self, key: ShelfKey, i: usize, face: TexId) -> Option<TexId> {
+        match self.keyed_mut(key) {
+            Some(shelf) => shelf.set_face(i, face),
+            None => Some(face),
+        }
+    }
+
+    /// Takes back the faces of the carts on `key`'s shelf further than `reach` from the
+    /// picked one.
+    pub fn faces_beyond(&mut self, key: ShelfKey, reach: usize) -> Vec<TexId> {
+        self.keyed_mut(key)
+            .map(|s| s.faces_beyond(reach))
+            .unwrap_or_default()
     }
 
     /// Takes `key`'s shelf's faces back, leaving its carts faceless until they are drawn
