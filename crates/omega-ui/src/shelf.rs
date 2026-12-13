@@ -90,6 +90,8 @@ const OMEGA: f32 = 16.0;
 const PART: f32 = 130.0;
 
 const SLOTS: i32 = 3;
+/// How far either way of the picked cart the row draws carts.
+pub const SHELF_SLOTS: usize = SLOTS as usize;
 
 /// The selected cart sways this far either way about its upright axis, in radians, once the
 /// shelf stands still...
@@ -120,7 +122,9 @@ pub struct Shelf {
     pub carts: Vec<Cart>,
     pub index: usize,
     pub scroll: f32,
-    faces: Vec<TexId>,
+    /// Each cart's face, by its place in the row: only the carts near the picked one have one
+    /// (`faceless_near`, `faces_beyond`), so a row of hundreds never holds hundreds.
+    faces: Vec<Option<TexId>>,
     shadows: [Option<TexId>; CartModel::ALL.len()],
     models: Vec<CartModel>,
     /// How many discs each cart stands as: one, but for a game on several discs.
@@ -183,17 +187,76 @@ impl Shelf {
     }
 
     pub fn set_faces(&mut self, faces: Vec<TexId>) {
-        self.faces = faces;
+        self.faces = faces.into_iter().map(Some).collect();
     }
 
     /// Whether every cart has its face.
     pub fn has_faces(&self) -> bool {
-        !self.carts.is_empty() && self.faces.len() == self.carts.len()
+        !self.carts.is_empty() && (0..self.carts.len()).all(|i| self.face_at(i).is_some())
+    }
+
+    /// The face of the cart at `i`, when it has one.
+    pub fn face_at(&self, i: usize) -> Option<TexId> {
+        self.faces.get(i).copied().flatten()
+    }
+
+    /// Gives the cart at `i` its face, handing back the one it had.
+    pub fn set_face(&mut self, i: usize, face: TexId) -> Option<TexId> {
+        if i >= self.carts.len() {
+            return None;
+        }
+        if self.faces.len() < self.carts.len() {
+            self.faces.resize(self.carts.len(), None);
+        }
+        self.faces[i].replace(face)
     }
 
     /// The carts' faces, given back for another row to draw on; the carts are faceless after.
     pub fn take_faces(&mut self) -> Vec<TexId> {
         std::mem::take(&mut self.faces)
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// How far the cart at `i` is from the picked one along the row, which goes round.
+    pub fn reach(&self, i: usize) -> usize {
+        let n = self.carts.len();
+        if n == 0 {
+            return 0;
+        }
+        let d = i.abs_diff(self.index) % n;
+        d.min(n - d)
+    }
+
+    /// The carts no further than `reach` from the picked one that have no face, the picked one
+    /// first and then the nearest either way.
+    pub fn faceless_near(&self, reach: usize) -> Vec<usize> {
+        let n = self.carts.len();
+        if n == 0 {
+            return Vec::new();
+        }
+        let mut near = vec![self.index.min(n - 1)];
+        for d in 1..=reach.min(n / 2) {
+            near.push((self.index + d) % n);
+            near.push((self.index + n - d) % n);
+        }
+        near.dedup();
+        let mut seen = std::collections::HashSet::new();
+        near.into_iter()
+            .filter(|i| seen.insert(*i) && self.face_at(*i).is_none())
+            .collect()
+    }
+
+    /// Takes back the faces of the carts further than `reach` from the picked one, leaving
+    /// those carts faceless until they come near again.
+    pub fn faces_beyond(&mut self, reach: usize) -> Vec<TexId> {
+        let far: Vec<usize> = (0..self.faces.len())
+            .filter(|i| self.reach(*i) > reach)
+            .collect();
+        far.into_iter()
+            .filter_map(|i| self.faces[i].take())
+            .collect()
     }
 
     /// The outlines and models `other` draws its carts with, for a row made after them, of
@@ -228,7 +291,7 @@ impl Shelf {
             return None;
         }
         Some(DiscStack {
-            tex: *self.faces.get(i)?,
+            tex: self.face_at(i)?,
             discs: self.discs_at(i),
             meshes: self.meshes?.stacks()?,
         })
@@ -250,7 +313,7 @@ impl Shelf {
 
     pub fn find(&self, stem: &str) -> Option<(&Cart, Option<TexId>)> {
         let i = self.carts.iter().position(|c| c.stem == stem)?;
-        Some((&self.carts[i], self.faces.get(i).copied()))
+        Some((&self.carts[i], self.face_at(i)))
     }
 
     pub fn left(&mut self) {
@@ -503,7 +566,7 @@ impl Shelf {
             }
             let x = x + shake;
             let y = foot_y(ch) - h;
-            let face = self.faces.get(i).copied();
+            let face = self.face_at(i);
             // A cart still waiting for its face stands still: only a face can turn.
             let pose = match face {
                 Some(_) => self.pose_at(offset).toward_rest(recede),

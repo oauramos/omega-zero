@@ -10,7 +10,7 @@ use omega_ui::{
     wallpaper_face, wears_label, CartFace, CartMeshes, CartModel, UndoFace, BEZEL_FILL,
     SNES_SOCKETS,
 };
-use omega_ui::{overlay_clear, overlay_face, overlay_path};
+use omega_ui::{overlay_clear, overlay_face, overlay_path, SHELF_SLOTS};
 
 use crate::face_builder::FaceBuilder;
 use crate::frontend::faces::upload_nearest;
@@ -102,6 +102,26 @@ struct ShelfFaces {
     kept: Vec<(ShelfKey, Instant)>,
     spare: Vec<TexId>,
 }
+
+impl ShelfFaces {
+    /// A texture holding `face`: a spare one drawn over, or a new one.
+    fn texture(&mut self, compositor: &mut Compositor, face: &CartFace) -> TexId {
+        match self.spare.pop() {
+            Some(id) => {
+                compositor.update_texture(id, face.w, face.h, &face.rgba);
+                id
+            }
+            // a cart's face is pixel art: never smoothed
+            None => compositor.create_texture_nearest(face.w, face.h, &face.rgba),
+        }
+    }
+}
+
+/// How many carts past those in view either way have their faces drawn ahead of a scroll.
+const FACES_AHEAD: usize = 4;
+/// Carts further than this from the picked one give their faces back: past the ones drawn
+/// ahead, so a cart scrolled back and forth over the edge is not drawn again each time.
+const FACES_KEPT_REACH: usize = SHELF_SLOTS + FACES_AHEAD + 4;
 
 pub struct Frontend {
     session: Session,
@@ -461,44 +481,46 @@ impl Frontend {
     /// Uploads the faces the label workers have handed back onto the faces their carts are drawn
     /// on, up to [`FACE_BYTES_PER_FRAME`] of them a frame, and asks the workers for the face of
     /// each cart a label arrived for, which comes back in a later frame.
-    /// Draws the faces of the shelf in use, when it has none: every cart in its generated
-    /// face, on as many threads as there are cores, and each one that wears a label scan drawn
-    /// in it on the label workers' threads after, the carts on screen first, for compose to
-    /// upload as they come back. No label is decoded here, where hundreds would hold a frame up.
-    /// A shelf no screen has shown for a while gives its textures back.
+    /// Draws the faces of the carts near the picked one on the shelf in use, as it is
+    /// scrolled: those in view that have none at once, in their generated faces, on as many
+    /// threads as there are cores, and the few past them on the label workers' threads, so
+    /// they are there before they come into view. A cart that wears a label scan is drawn in
+    /// it on the label workers after. The carts further away give their textures back: a shelf
+    /// of hundreds is never drawn whole, which held the Miyoo A30 up for seconds as it came in.
+    /// No label is decoded here, where hundreds would hold a frame up. A shelf no screen has
+    /// shown for a while gives its textures back.
     fn sync_shelf_faces(&mut self, compositor: &mut Compositor) {
         let now = Instant::now();
         let in_use = self.session.app().shelf_in_use();
         if let Some(key) = in_use {
-            if !self.session.app().has_faces(key) {
-                let carts = self.session.app().carts_on(key);
-                let refs: Vec<&Cart> = carts.iter().collect();
+            for id in self.session.app_mut().faces_beyond(key, FACES_KEPT_REACH) {
+                compositor.update_texture(id, 1, 1, &[0; 4]);
+                self.shelf_faces.spare.push(id);
+            }
+            let faceless = self
+                .session
+                .app()
+                .faceless_near(key, SHELF_SLOTS + FACES_AHEAD);
+            let (in_view, ahead): (Vec<_>, Vec<_>) = faceless
+                .into_iter()
+                .partition(|(_, reach, _)| *reach <= SHELF_SLOTS);
+            if !in_view.is_empty() {
+                let refs: Vec<&Cart> = in_view.iter().map(|(_, _, c)| c).collect();
                 let drawn = boot_faces(&refs);
-                let labelled: std::collections::HashSet<&str> = carts
-                    .iter()
-                    .zip(&drawn)
-                    .filter(|(_, (_, label))| *label)
-                    .map(|(c, _)| c.stem.as_str())
-                    .collect();
-                let spare = &mut self.shelf_faces.spare;
-                let faces: Vec<TexId> = drawn
-                    .iter()
-                    .map(|(f, _)| match spare.pop() {
-                        Some(id) => {
-                            compositor.update_texture(id, f.w, f.h, &f.rgba);
-                            id
-                        }
-                        // a cart's face is pixel art: never smoothed
-                        None => compositor.create_texture_nearest(f.w, f.h, &f.rgba),
-                    })
-                    .collect();
-                for cart in self.session.app().carts_on_nearest_first(key) {
-                    if labelled.contains(cart.stem.as_str()) {
-                        self.cutter.request(cart);
+                for ((i, _, cart), (f, label)) in in_view.iter().zip(&drawn) {
+                    let id = self.shelf_faces.texture(compositor, f);
+                    if let Some(old) = self.session.app_mut().set_face_at(key, *i, id) {
+                        self.shelf_faces.spare.push(old);
+                    }
+                    if *label && !self.cutter.pending(cart.platform, &cart.stem) {
+                        self.cutter.request(cart.clone());
                     }
                 }
-                self.session.app_mut().set_shelf_faces(key, faces);
-                self.shelf_faces.kept.retain(|(k, _)| *k != key);
+            }
+            for (_, _, cart) in ahead {
+                if !self.cutter.pending(cart.platform, &cart.stem) {
+                    self.cutter.request(cart);
+                }
             }
             self.shelf_faces.kept.retain(|(k, _)| *k != key);
             self.shelf_faces.kept.push((key, now));
@@ -526,12 +548,28 @@ impl Frontend {
     }
 
     fn relabel(&mut self, compositor: &mut Compositor) {
+        let in_use = self.session.app().shelf_in_use();
         for drawn in self.cutter.take(FACE_BYTES_PER_FRAME) {
             let texes = self
                 .session
                 .app()
                 .faces_of_cart(drawn.platform, &drawn.stem);
             let face = &drawn.face;
+            // a cart drawn ahead of the shelf's scroll gets its face, if it is still near
+            if texes.is_empty() {
+                let at = in_use.and_then(|key| {
+                    let app = self.session.app();
+                    let i = app.wants_face(key, drawn.platform, &drawn.stem, FACES_KEPT_REACH)?;
+                    Some((key, i))
+                });
+                if let Some((key, i)) = at {
+                    let id = self.shelf_faces.texture(compositor, face);
+                    if let Some(old) = self.session.app_mut().set_face_at(key, i, id) {
+                        self.shelf_faces.spare.push(old);
+                    }
+                }
+                continue;
+            }
             for tex in texes {
                 compositor.update_texture(tex, face.w, face.h, &face.rgba);
             }

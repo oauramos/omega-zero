@@ -140,6 +140,11 @@ impl LabelCutter {
         taken
     }
 
+    /// Whether a face for the cart `stem` of `platform` has been asked for and not taken yet.
+    pub fn pending(&self, platform: Platform, stem: &str) -> bool {
+        self.asked.contains_key(&(platform as u8, stem.to_string()))
+    }
+
     /// Whether every face asked for has come back and been taken.
     pub fn idle(&self) -> bool {
         self.asked.is_empty()

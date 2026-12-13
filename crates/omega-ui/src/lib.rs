@@ -96,7 +96,7 @@ pub use settings_menu::{
 };
 pub use shelf::{
     foot_y, model_scale, model_shelf_box, rest_y, shelf_box, shelf_scale, sway_reach, Shelf,
-    GB_SHELF_SCALE,
+    GB_SHELF_SCALE, SHELF_SLOTS,
 };
 pub use shell::{
     gb_table_shells, gba_shell_for, lookup_order_is_exact_then_family_then_default, shell_for,
