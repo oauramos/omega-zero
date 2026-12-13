@@ -170,17 +170,33 @@ fi
 
 apply_update
 
+# A game whose system has an emulator of its own (PICO-8, the DS, a port) is handed over as on
+# the H700: emellie-slot writes it here and leaves. Nothing on the A30 runs one yet, so the
+# frontend starts again at once with OMEGA_RETURNED set, the game left on its shelf: without
+# that it would hand the same game over at every start and the A30 would go off for good.
+export OMEGA_HANDOFF=/tmp/omega-handoff
+rm -f "$OMEGA_HANDOFF" "$SYS/.handoff"
+
 fails=0
+returned=0
 while :; do
 	started=$(date +%s)
 	log "emellie-slot starts at $(cut -d' ' -f1 /proc/uptime) s"
 	# the run before is kept, for what went wrong in it
 	[ -f "$OMEGA_ROOT/emellie-slot.log" ] && mv -f "$OMEGA_ROOT/emellie-slot.log" "$OMEGA_ROOT/emellie-slot.log.1"
-	"$SYS/emellie-slot" > "$OMEGA_ROOT/emellie-slot.log" 2>&1
+	OMEGA_RETURNED=$returned "$SYS/emellie-slot" > "$OMEGA_ROOT/emellie-slot.log" 2>&1
 	status=$?
 	log "emellie-slot left, status $status"
 	judge_trial "$status" $(($(date +%s) - started))
 	apply_update
+	returned=0
+	if [ -f "$OMEGA_HANDOFF" ]; then
+		log "handoff: nothing here runs $(sed -n 's/^platform=//p' "$OMEGA_HANDOFF"), back to the shelf"
+		rm -f "$OMEGA_HANDOFF"
+		returned=1
+		fails=0
+		continue
+	fi
 	if [ $(($(date +%s) - started)) -lt 10 ]; then
 		fails=$((fails + 1))
 	else
