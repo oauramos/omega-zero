@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::RwLock;
 
 use omega_gfx::{canvas, Canvas, Filter, GameView, SCALE, SRC_H, SRC_W, WHOLE_TEXTURE};
@@ -289,12 +290,52 @@ const SNES_W: f32 = 256.0;
 /// is exactly 2x, centred on 720x480, and 720x540 across 720x720. Stretched, it fills the
 /// canvas.
 fn console_screen(c: Canvas, platform: Platform, mode: VideoMode, frame: (u32, u32)) -> Screen {
+    console_screen_shaped(c, platform, mode, frame, tv_shape())
+}
+
+/// How the NES, the SNES and the Mega Drive are drawn at their actual size.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum TvShape {
+    /// Square pixels, as `console_screen` says.
+    #[default]
+    Square,
+    /// A television's 4:3, its lines at a whole scale: as high as a whole number of its lines
+    /// the canvas holds, as wide as 4:3 makes that (the Miyoo A30's).
+    FourThreeWhole,
+}
+
+static FOUR_THREE_WHOLE: AtomicBool = AtomicBool::new(false);
+
+/// Sets how this handheld draws the NES, the SNES and the Mega Drive at their actual size.
+pub fn set_tv_shape(shape: TvShape) {
+    FOUR_THREE_WHOLE.store(shape == TvShape::FourThreeWhole, Ordering::Relaxed);
+}
+
+pub fn tv_shape() -> TvShape {
+    if FOUR_THREE_WHOLE.load(Ordering::Relaxed) {
+        TvShape::FourThreeWhole
+    } else {
+        TvShape::Square
+    }
+}
+
+/// `console_screen` with the NES, SNES and Mega Drive drawn in `shape` at their actual size.
+pub fn console_screen_shaped(
+    c: Canvas,
+    platform: Platform,
+    mode: VideoMode,
+    frame: (u32, u32),
+    shape: TvShape,
+) -> Screen {
     let (cw, ch) = (c.w as f32, c.h as f32);
-    let (w, h) = match (platform, mode) {
-        (Platform::Snes, VideoMode::Actual) => snes_whole(cw, ch, frame.1),
-        (Platform::Nes, VideoMode::Actual) => whole(cw, ch, NES_W, lines_or(frame.1, 240)),
-        (Platform::Md, VideoMode::Actual) => whole(cw, ch, MD_W, lines_or(frame.1, 224)),
-        (Platform::Ps1, VideoMode::Stretch) => (cw, ch),
+    let tv = |none| four_three_whole(cw, ch, lines_or(frame.1, none));
+    let (w, h) = match (platform, mode, shape) {
+        (Platform::Snes | Platform::Md, VideoMode::Actual, TvShape::FourThreeWhole) => tv(224),
+        (Platform::Nes, VideoMode::Actual, TvShape::FourThreeWhole) => tv(240),
+        (Platform::Snes, VideoMode::Actual, _) => snes_whole(cw, ch, frame.1),
+        (Platform::Nes, VideoMode::Actual, _) => whole(cw, ch, NES_W, lines_or(frame.1, 240)),
+        (Platform::Md, VideoMode::Actual, _) => whole(cw, ch, MD_W, lines_or(frame.1, 224)),
+        (Platform::Ps1, VideoMode::Stretch, _) => (cw, ch),
         _ => four_three(cw, ch),
     };
     let rect = [((cw - w) / 2.0).round(), ((ch - h) / 2.0).round(), w, h];
@@ -340,6 +381,22 @@ fn whole(cw: f32, ch: f32, width: f32, lines: f32) -> (f32, f32) {
     }
     let scale = (cw / width).min(ch / lines).floor().max(1.0);
     let (w, h) = (width * scale, lines * scale);
+    if w <= cw && h <= ch {
+        (w, h)
+    } else {
+        four_three(cw, ch)
+    }
+}
+
+/// A 4:3 picture of `lines` at the largest whole scale of them whose 4:3 width the canvas
+/// holds: 224 lines on 640x480 are 597x448, 240 lines 640x480.
+fn four_three_whole(cw: f32, ch: f32, lines: f32) -> (f32, f32) {
+    let mut scale = (ch / lines).floor().max(1.0);
+    while scale > 1.0 && (lines * scale * 4.0 / 3.0).round() > cw {
+        scale -= 1.0;
+    }
+    let h = lines * scale;
+    let w = (h * 4.0 / 3.0).round();
     if w <= cw && h <= ch {
         (w, h)
     } else {

@@ -232,6 +232,10 @@ impl Frontend {
         let now = Instant::now();
         crate::cheevos::start(platform.root());
         crate::video_mode::read_overlay_pictures(platform.root());
+        // the Miyoo A30 draws the NES, SNES and Mega Drive 4:3 at a whole scale of their lines
+        if crate::update::on_a30() {
+            crate::video_mode::set_tv_shape(crate::video_mode::TvShape::FourThreeWhole);
+        }
         let mut session = Session::boot(platform.root().to_path_buf());
         session
             .app_mut()
