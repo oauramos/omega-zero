@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## es-1.2.0 (2026-12-13)
 
 - Syncthing keeps the saves in step with a computer and the other handhelds on the same Wi-Fi.
   Settings → Network has a SYNCTHING row, off until switched on, when the card has the program
