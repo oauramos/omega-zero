@@ -1,5 +1,10 @@
 # Changelog
 
+## es-1.2.1 (2026-12-17)
+
+- The Blue Light Filter is warmer, about 3000 K where it was about 4600 K, in the menus, the games,
+  DS and PICO-8 alike.
+
 ## es-1.2.0 (2026-12-13)
 
 - Syncthing keeps the saves in step with a computer and the other handhelds on the same Wi-Fi.
