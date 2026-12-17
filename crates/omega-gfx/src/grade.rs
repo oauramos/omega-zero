@@ -1,4 +1,5 @@
-const WARMEST: [f32; 3] = [1.0, 0.82, 0.62];
+/// The last step: white at about 3000 K, on a panel whose own white is 6500 K.
+const WARMEST: [f32; 3] = [1.0, 0.72, 0.43];
 
 pub const BLUE_LIGHT_MAX: u8 = 9;
 

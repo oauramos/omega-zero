@@ -89,13 +89,13 @@ volume="$(sed -n "s/^$vkey=//p" "$state" 2>/dev/null)"
 case "$volume" in '' | *[!0-9]*) volume=60 ;; esac
 case "$(sed -n "s/^$mkey=//p" "$state" 2>/dev/null)" in 1 | true) volume=0 ;; esac
 # The blue light filter (Settings > Date & Time) as the frontend's: from 18:00 to 06:00 on the
-# handheld's clock in the frontend's zone, the colours scaled as its step 6 of 9 (red 256/256,
-# green 225/256, blue 191/256; App::blue_light_step), in DSperate's colour tables
+# handheld's clock in the frontend's zone, the colours scaled as its step 9 of 9, about
+# 3000 K (red 256/256, green 184/256, blue 110/256; App::blue_light_step), in DSperate's tables
 # (cores/dsperate/emellie-blue-filter.patch), which read the clock every minute
 if [ "$(sed -n 's/^blue_filter=//p' "$state" 2>/dev/null)" = 1 ]; then
 	offset="$(sed -n 's/^utc_offset_min=//p' "$state" 2>/dev/null)"
 	case "$offset" in '' | *[!0-9-]*) offset=0 ;; esac
-	export DS_BLUE_FILTER="18 6 $offset 256 225 191"
+	export DS_BLUE_FILTER="18 6 $offset 256 184 110"
 fi
 volume_out="$RUN/omega-ds-volume"
 rm -f "$volume_out"

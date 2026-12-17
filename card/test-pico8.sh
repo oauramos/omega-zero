@@ -102,7 +102,7 @@ setup
 mkdir -p "$CARD/Config"
 printf 'cart=\nclock_set=1\nutc_offset_min=-300\nblue_filter=1\n' > "$CARD/Config/emellie-slot.state"
 pico8 "$CART" > /dev/null || true
-grep -qx 'blue=18 6 -300 256 225 191' "$TMP/pico8.log" \
+grep -qx 'blue=18 6 -300 256 184 110' "$TMP/pico8.log" \
 	|| fail "PICO-8 was not given the blue light filter: [$(grep blue= "$TMP/pico8.log")]"
 sed -i 's/^blue_filter=1$/blue_filter=0/' "$CARD/Config/emellie-slot.state"
 pico8 "$CART" > /dev/null || true

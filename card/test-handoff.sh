@@ -197,7 +197,7 @@ printf 'cart=\nbrightness=5\nvolume=40\nmuted=0\nclock_set=1\nutc_offset_min=-30
 	> "$TMP/card/Config/emellie-slot.state"
 TMP="$TMP" CPUDIR="$TMP/cpu" OMEGA_ROOT="$TMP/card" AGS_LOADER=sh AGS_CPUFREQ="$TMP/cpu" \
 	AGS_BASEOS_RELEASE="$TMP/release" sh "$TMP/card/System/nds.sh" "$rom" || true
-grep -qx 'blue=18 6 -300 256 225 191' "$TMP/dsperate.log" \
+grep -qx 'blue=18 6 -300 256 184 110' "$TMP/dsperate.log" \
 	|| fail "DSperate was not given the blue light filter: [$(grep blue= "$TMP/dsperate.log")]"
 sed -i 's/^blue_filter=1$/blue_filter=0/' "$TMP/card/Config/emellie-slot.state"
 TMP="$TMP" CPUDIR="$TMP/cpu" OMEGA_ROOT="$TMP/card" AGS_LOADER=sh AGS_CPUFREQ="$TMP/cpu" \

@@ -222,9 +222,9 @@ impl LinkRow {
 pub const BLUE_FILTER_FROM: i64 = 18;
 pub const BLUE_FILTER_UNTIL: i64 = 6;
 
-/// How warm the filter makes the screen, of `omega_gfx::BLUE_LIGHT_MAX` (9, the warmest): blue
-/// at 75%, green at 88%.
-pub const BLUE_FILTER_STEP: u8 = 6;
+/// How warm the filter makes the screen, of `omega_gfx::BLUE_LIGHT_MAX` (9, the warmest): about
+/// 3000 K, blue at 43%, green at 72%. nds.sh and pico8.sh pass the same colours.
+pub const BLUE_FILTER_STEP: u8 = 9;
 
 pub const LINKED_HOLD_MS: Millis = 1000;
 
