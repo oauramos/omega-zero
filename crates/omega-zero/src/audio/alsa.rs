@@ -19,13 +19,17 @@ const PERIOD_FRAMES: usize = 512;
 
 const DEVICES: [&str; 4] = ["plug:default", "default", "plughw:0,0", "hw:0,0"];
 
+/// Tries at opening the output again after it went wrong, a pause between each, before the
+/// sound is given up on.
+const REOPEN_TRIES: u32 = 20;
+const REOPEN_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
 type PcmOpen = unsafe extern "C" fn(*mut *mut c_void, *const c_char, c_int, c_int) -> c_int;
 type PcmSetParams =
     unsafe extern "C" fn(*mut c_void, c_int, c_int, c_uint, c_uint, c_int, c_uint) -> c_int;
 /// snd_pcm_writei: frames in and out are a C long (snd_pcm_uframes_t, snd_pcm_sframes_t), 32 bits
 /// on the Miyoo A30, where a 64-bit result would be read half from a register C never set.
 type PcmWritei = unsafe extern "C" fn(*mut c_void, *const c_void, c_ulong) -> c_long;
-type PcmRecover = unsafe extern "C" fn(*mut c_void, c_int, c_int) -> c_int;
 type PcmDrop = unsafe extern "C" fn(*mut c_void) -> c_int;
 type PcmClose = unsafe extern "C" fn(*mut c_void) -> c_int;
 type StrError = unsafe extern "C" fn(c_int) -> *const c_char;
@@ -34,7 +38,6 @@ struct Alsa {
     open: PcmOpen,
     set_params: PcmSetParams,
     writei: PcmWritei,
-    recover: PcmRecover,
     drop: PcmDrop,
     close: PcmClose,
     strerror: StrError,
@@ -57,7 +60,6 @@ impl Alsa {
                 open: get!("snd_pcm_open"),
                 set_params: get!("snd_pcm_set_params"),
                 writei: get!("snd_pcm_writei"),
-                recover: get!("snd_pcm_recover"),
                 drop: get!("snd_pcm_drop"),
                 close: get!("snd_pcm_close"),
                 strerror: get!("snd_strerror"),
@@ -76,7 +78,8 @@ impl Alsa {
         }
     }
 
-    fn open_pcm(&self, rate: u32) -> Result<*mut c_void, AudioError> {
+    /// The first of DEVICES that opens at `rate`, and its name.
+    fn open_pcm(&self, rate: u32) -> Result<(*mut c_void, &'static str), AudioError> {
         let mut last = AudioError::NoDevice;
         for name in DEVICES {
             let Ok(cname) = CString::new(name) else {
@@ -104,8 +107,7 @@ impl Alsa {
                 last = AudioError::Config(format!("{name}: {}", self.message(err)));
                 continue;
             }
-            eprintln!("omega-zero: audio {name} at {rate} Hz");
-            return Ok(pcm);
+            return Ok((pcm, name));
         }
         Err(last)
     }
@@ -159,7 +161,7 @@ impl AudioSink for AlsaSink {
         let join = std::thread::Builder::new()
             .name("omega-audio".into())
             .spawn(move || match play(&ring, sample_rate) {
-                Ok(device) => {
+                Ok(mut device) => {
                     let _ = ready_tx.send(Ok(()));
                     device.run(&ring, &flag);
                 }
@@ -192,17 +194,66 @@ impl AudioSink for AlsaSink {
 struct Playback {
     alsa: Alsa,
     pcm: *mut c_void,
+    rate: u32,
+    /// Times the output went wrong (an underrun, mostly) and was opened again.
+    faults: u32,
 }
 
 fn play(ring: &Arc<Ring>, sample_rate: u32) -> Result<Playback, AudioError> {
     let alsa = Alsa::load()?;
-    let pcm = alsa.open_pcm(sample_rate)?;
+    let (pcm, name) = alsa.open_pcm(sample_rate)?;
+    eprintln!("omega-zero: audio {name} at {sample_rate} Hz");
     ring.reopen(sample_rate);
-    Ok(Playback { alsa, pcm })
+    Ok(Playback {
+        alsa,
+        pcm,
+        rate: sample_rate,
+        faults: 0,
+    })
 }
 
 impl Playback {
-    fn run(&self, ring: &Ring, stop: &AtomicBool) {
+    /// The output went wrong mid-write: it is closed and opened afresh, as starting the game
+    /// again would, rather than recovered in place. A recovery in place is suspected of leaving the
+    /// A30's codec playing every sample a byte out, loud noise at any volume but none, until the
+    /// output was opened again (2026-12, through headphones). Only the output: the game, and
+    /// the samples queued for it, go on as they were. False when it would not open again.
+    fn reopen(&mut self, err: c_long, stop: &AtomicBool) -> bool {
+        self.faults += 1;
+        // every one of the first ten, then one in a hundred, so a run of them cannot fill the log
+        let say = self.faults <= 10 || self.faults.is_multiple_of(100);
+        if say {
+            eprintln!(
+                "omega-zero: audio: output fault {} ({}), opening it again",
+                self.faults,
+                self.alsa.message(err as c_int)
+            );
+        }
+        unsafe {
+            (self.alsa.drop)(self.pcm);
+            (self.alsa.close)(self.pcm);
+        }
+        self.pcm = std::ptr::null_mut();
+        for _ in 0..REOPEN_TRIES {
+            if stop.load(Ordering::Relaxed) {
+                return false;
+            }
+            match self.alsa.open_pcm(self.rate) {
+                Ok((pcm, _)) => {
+                    self.pcm = pcm;
+                    return true;
+                }
+                Err(e) => {
+                    eprintln!("omega-zero: audio: opening the output again: {e}");
+                    std::thread::sleep(REOPEN_PAUSE);
+                }
+            }
+        }
+        eprintln!("omega-zero: audio: the output would not open again, no sound");
+        false
+    }
+
+    fn run(&mut self, ring: &Ring, stop: &AtomicBool) {
         let mut buf = vec![0i16; PERIOD_FRAMES * CHANNELS as usize];
         while !stop.load(Ordering::Relaxed) {
             ring.fill(&mut buf);
@@ -217,11 +268,10 @@ impl Playback {
                     )
                 };
                 if frames < 0 {
-                    let err = unsafe { (self.alsa.recover)(self.pcm, frames as c_int, 1) };
-                    if err < 0 {
-                        eprintln!("omega-zero: audio: {}", self.alsa.message(err));
+                    if !self.reopen(frames, stop) {
                         return;
                     }
+                    // what was left of the period goes into the new output
                     continue;
                 }
                 written += frames as usize;
@@ -232,6 +282,9 @@ impl Playback {
 
 impl Drop for Playback {
     fn drop(&mut self) {
+        if self.pcm.is_null() {
+            return;
+        }
         unsafe {
             (self.alsa.drop)(self.pcm);
             (self.alsa.close)(self.pcm);
