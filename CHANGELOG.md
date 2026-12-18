@@ -1,5 +1,12 @@
 # Changelog
 
+## es-1.2.2 (2026-12-17)
+
+- A card's own overlay (Overlays/<system>/<width>x<height>.png) is always drawn, whatever it
+  covers. It used to be left out when its solid pixels hid more than 1% of the game, which kept
+  a PlayStation overlay with a thin solid border off the RG35XX SP, where the game fills the
+  screen.
+
 ## es-1.2.1 (2026-12-17)
 
 - The Blue Light Filter is warmer, about 3000 K where it was about 4600 K, in the menus, the games,
