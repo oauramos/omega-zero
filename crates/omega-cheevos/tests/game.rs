@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use omega_cheevos::game::{console_for, hash, identify, GB, GBA, GBC, MEGA_DRIVE, NES, PS1, SNES};
+use omega_cheevos::game::{console_for, hash, hash_file, identify, GB, GBA, GBC, MEGA_DRIVE, NES, PS1, SNES};
 use omega_store::Platform;
 
 fn gb_rom(cgb: u8) -> Vec<u8> {
@@ -81,4 +81,88 @@ fn a_disc_that_is_not_there_has_no_hash() {
         identify(Platform::Ps1, Path::new("/nowhere/game.cue")),
         None
     );
+}
+
+/// RetroAchievements' number for the Sega CD, whose hash is the first 512 bytes of the first
+/// sector's data: a disc small enough to make in a test, read through the same reader as a
+/// PlayStation disc.
+const SEGA_CD: u32 = 9;
+
+/// The disc tests/data/segacd.chd was made from (chdman createcd): 64 MODE1/2352 sectors, the
+/// first one's data opening as a Sega CD's.
+fn segacd_bin() -> Vec<u8> {
+    let bcd = |n: usize| ((n / 10) << 4 | (n % 10)) as u8;
+    let mut out = Vec::new();
+    for i in 0..64usize {
+        let lba = i + 150;
+        out.push(0);
+        out.extend([0xFF; 10]);
+        out.push(0);
+        out.extend([bcd(lba / 4500), bcd((lba / 75) % 60), bcd(lba % 75), 1]);
+        let mut data: Vec<u8> = (0..2048).map(|j| ((i * 7 + j) & 0xFF) as u8).collect();
+        if i == 0 {
+            data[..16].copy_from_slice(b"SEGADISCSYSTEM  ");
+        }
+        out.extend(data);
+        out.extend([0u8; 288]);
+    }
+    out
+}
+
+#[test]
+fn a_disc_kept_as_chd_hashes_as_its_cue_and_bin_do() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("segacd.bin"), segacd_bin()).unwrap();
+    let cue = d.path().join("segacd.cue");
+    std::fs::write(
+        &cue,
+        "FILE \"segacd.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n",
+    )
+    .unwrap();
+    let chd = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/segacd.chd");
+    let from_cue = hash_file(SEGA_CD, &cue).expect("the .cue gave no hash");
+    // the md5 of the first sector's first 512 bytes of data, past its sync and header
+    assert_eq!(from_cue, "06b497493eb256b7c285a53010590795");
+    assert_eq!(
+        hash_file(SEGA_CD, &chd).as_deref(),
+        Some(from_cue.as_str()),
+        "the .chd hashed otherwise than its .cue and .bin"
+    );
+}
+
+#[test]
+fn a_chd_listed_in_an_m3u_is_hashed() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/segacd.chd"),
+        d.path().join("Game (Disc 1).chd"),
+    )
+    .unwrap();
+    let m3u = d.path().join("Game.m3u");
+    std::fs::write(&m3u, "Game (Disc 1).chd\r\n").unwrap();
+    assert_eq!(
+        hash_file(SEGA_CD, &m3u).as_deref(),
+        Some("06b497493eb256b7c285a53010590795")
+    );
+}
+
+#[test]
+fn a_file_that_is_no_chd_gives_no_hash() {
+    let d = tempfile::tempdir().unwrap();
+    let chd = d.path().join("broken.chd");
+    std::fs::write(&chd, b"not a chd at all").unwrap();
+    assert_eq!(hash_file(SEGA_CD, &chd), None);
+}
+
+/// A real PlayStation disc as CHD against the same disc as .cue and .bin (chdman extractcd):
+/// OMEGA_PS1_CHD and OMEGA_PS1_CUE name them.
+#[test]
+#[ignore]
+fn a_playstation_disc_as_chd_hashes_as_its_cue_does() {
+    let chd = std::env::var("OMEGA_PS1_CHD").expect("OMEGA_PS1_CHD");
+    let cue = std::env::var("OMEGA_PS1_CUE").expect("OMEGA_PS1_CUE");
+    let from_cue = hash_file(PS1, Path::new(&cue)).expect("the .cue gave no hash");
+    let from_chd = hash_file(PS1, Path::new(&chd)).expect("the .chd gave no hash");
+    eprintln!("cue {from_cue} chd {from_chd}");
+    assert_eq!(from_chd, from_cue);
 }

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Wi-Fi rests during a game, to save battery: it stays up at the start for the achievements
+  (signing in and fetching the game's set), then goes down, at the latest 2 minutes in, and comes
+  back on leaving the game. Achievements unlocked meanwhile are sent once it is back. Settings'
+  Wi-Fi switch stays as it was; a cable link keeps its radio.
+- When the sound output fails mid-game (an underrun, mostly), only the output is closed and
+  opened again, the game running on; before, it was recovered in place, which may have left the
+  Miyoo A30 playing loud noise at any volume above none until the game was started again. Each
+  time is written to the log (`audio: output fault N`).
+- PlayStation games kept as CHD (.chd, alone or listed in an .m3u) get their achievements: the
+  disc is now read for its RetroAchievements hash, through libchdr, as a .cue and .bin already
+  were. Before, a CHD game had no hash, so no achievements.
+
 ## es-1.2.3 (2026-12-17)
 
 - Frame Blending leaves PlayStation, SNES and NES games sharp: switched on, it mixes each

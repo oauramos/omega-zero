@@ -133,15 +133,7 @@ const char* omega_user_name(const rc_client_t* client) {
   return user ? user->display_name : NULL;
 }
 
-/* The default reader, for PlayStation discs as .cue with their .bin or .iso: set once, before
- * the first disc is hashed. */
-void omega_hash_init_cdreader(void) {
-  static int done;
-  if (!done) {
-    rc_hash_init_default_cdreader();
-    done = 1;
-  }
-}
+/* omega_hash_init_cdreader, the disc reader for .cue, .iso and .chd: omega_chd.c */
 
 /* How many of the loaded game's achievements are still locked, or -1 with no game loaded. */
 int omega_remaining(const rc_client_t* client) {
