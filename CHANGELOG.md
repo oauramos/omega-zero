@@ -1,5 +1,10 @@
 # Changelog
 
+## es-1.2.3 (2026-12-17)
+
+- Frame Blending leaves PlayStation, SNES and NES games sharp: switched on, it mixes each
+  picture with the one before only on the other systems.
+
 ## es-1.2.2 (2026-12-17)
 
 - A card's own overlay (Overlays/<system>/<width>x<height>.png) is always drawn, whatever it
