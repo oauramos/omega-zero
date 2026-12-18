@@ -63,6 +63,8 @@ pub enum Summary {
 pub struct Wifi {
     jobs: Box<dyn WifiJobs>,
     enabled: bool,
+    /// Down for a game under way, though left on in Settings: back up once the game is left.
+    held: bool,
     status: Status,
     /// What the last scan heard, while the Network screen stays open: None until X has asked
     /// for one, and again once the screen closes or Wi-Fi goes off.
@@ -85,6 +87,7 @@ impl Wifi {
         Wifi {
             jobs,
             enabled: false,
+            held: false,
             status: Status::default(),
             seen: None,
             saved: Vec::new(),
@@ -111,6 +114,45 @@ impl Wifi {
         &self.status
     }
 
+    /// On in Settings and not held down for a game: the radio is up.
+    fn live(&self) -> bool {
+        self.enabled && !self.held
+    }
+
+    /// Takes the radio down while a game runs, leaving Settings' choice as it is, or brings it
+    /// back up as the game is left.
+    pub fn hold(&mut self, held: bool, now: Millis) {
+        if held == self.held || !self.present() {
+            return;
+        }
+        self.held = held;
+        if !self.enabled {
+            return;
+        }
+        self.joining = None;
+        if held {
+            self.radio_down();
+        } else {
+            self.jobs.ask(WifiJob::Up);
+            self.refresh_at = now;
+        }
+    }
+
+    /// Held down for a game.
+    pub fn held(&self) -> bool {
+        self.held
+    }
+
+    fn radio_down(&mut self) {
+        self.jobs.ask(WifiJob::Down);
+        self.seen = None;
+        self.status = Status {
+            hostname: std::mem::take(&mut self.status.hostname),
+            ntp: self.status.ntp,
+            ..Status::default()
+        };
+    }
+
     pub fn note(&self) -> Option<&Note> {
         self.note.as_ref()
     }
@@ -118,7 +160,7 @@ impl Wifi {
     /// At boot: brings Wi-Fi up if it was left on.
     pub fn start(&mut self, enabled: bool) {
         self.enabled = enabled && self.present();
-        if self.enabled {
+        if self.live() {
             self.jobs.ask(WifiJob::Up);
         }
     }
@@ -130,17 +172,13 @@ impl Wifi {
         self.enabled = on;
         self.note = None;
         self.joining = None;
-        if on {
+        if self.held {
+            // the radio stays down until the game is left, and comes up then if still on
+        } else if on {
             self.jobs.ask(WifiJob::Up);
             self.refresh_at = now;
         } else {
-            self.jobs.ask(WifiJob::Down);
-            self.seen = None;
-            self.status = Status {
-                hostname: std::mem::take(&mut self.status.hostname),
-                ntp: self.status.ntp,
-                ..Status::default()
-            };
+            self.radio_down();
         }
     }
 
@@ -168,7 +206,7 @@ impl Wifi {
     /// X on the Network screen: one look for the networks in reach, whose answer the list takes
     /// in. Nothing while Wi-Fi is off or a scan is already under way.
     pub fn scan(&mut self) {
-        if !self.enabled || self.scanning {
+        if !self.live() || self.scanning {
             return;
         }
         self.scanning = true;
@@ -216,7 +254,7 @@ impl Wifi {
                 self.joining = None;
             }
         }
-        if !self.enabled {
+        if !self.live() {
             return;
         }
         let stale = self.glanced.is_some_and(|up| up != self.status.joined());
@@ -249,14 +287,14 @@ impl Wifi {
                 }
             }
             WifiNews::Started(false) => {
-                if self.enabled {
+                if self.live() {
                     self.note = Some(Note::NoRadio);
                 }
             }
             WifiNews::Status(status) => {
                 // A status is as new as any glance taken before it.
                 self.glanced = None;
-                if self.enabled {
+                if self.live() {
                     self.status = status;
                 } else {
                     self.status.hostname = status.hostname;
@@ -266,7 +304,7 @@ impl Wifi {
             WifiNews::Glanced(up) => {
                 self.glancing = false;
                 self.glance_at = now + GLANCE_MS;
-                if self.enabled {
+                if self.live() {
                     self.glanced = Some(up);
                 }
             }
@@ -279,7 +317,7 @@ impl Wifi {
                 self.scanning = false;
                 // A scan that finishes once the screen has closed, or Wi-Fi has gone off, is
                 // for nobody.
-                if self.enabled && watch == Watch::Networks {
+                if self.live() && watch == Watch::Networks {
                     self.seen = Some(seen);
                 }
             }
@@ -299,7 +337,7 @@ impl Wifi {
         self.status
             .ssid
             .as_ref()
-            .filter(|_| self.enabled && self.status.joined())
+            .filter(|_| self.live() && self.status.joined())
     }
 
     fn joining_ssid(&self) -> Option<&Vec<u8>> {

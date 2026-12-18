@@ -49,6 +49,8 @@ struct Live {
     faces: Mutex<Queue>,
     tickets: AtomicU64,
     current: AtomicU64,
+    /// The last game whose disc or cart has been hashed, found or not.
+    identified: AtomicU64,
     booting: AtomicU64,
     switch: Mutex<()>,
     status: Mutex<Status>,
@@ -147,6 +149,7 @@ pub fn start(root: &Path) {
         faces: Mutex::new(Queue::default()),
         tickets: AtomicU64::new(0),
         current: AtomicU64::new(0),
+        identified: AtomicU64::new(0),
         booting: AtomicU64::new(0),
         switch: Mutex::new(()),
         status: Mutex::new(Status::Off),
@@ -557,14 +560,35 @@ pub fn loaded(platform: Platform, rom: &Path, resumed: bool) -> Guard {
 fn identify(live: &Live, ticket: u64, platform: Platform, rom: &Path, console: &AtomicU32) {
     let Some((id, hash)) = game::identify(platform, rom) else {
         eprintln!("omega-zero: cheevos: no hash for {}", rom.display());
+        live.identified.store(ticket, Ordering::Release);
         return;
     };
     let _switch = live.switch.lock().unwrap();
-    if live.current.load(Ordering::Acquire) != ticket {
-        return;
+    if live.current.load(Ordering::Acquire) == ticket {
+        console.store(id, Ordering::Release);
+        live.cheevos.load_game(&hash);
     }
-    console.store(id, Ordering::Release);
-    live.cheevos.load_game(&hash);
+    // after load_game, so the set is asked for before the game counts as hashed
+    live.identified.store(ticket, Ordering::Release);
+}
+
+/// The game seated still wants the network for its achievements: the account signing in, the
+/// disc or cart being hashed, or its set on the way. False with RetroAchievements off, with no
+/// account, or with no game seated.
+pub fn wants_network() -> bool {
+    let Some(live) = LIVE.get() else { return false };
+    let ticket = live.current.load(Ordering::Acquire);
+    if ticket == 0 {
+        return false;
+    }
+    let status = live.status.lock().unwrap().clone();
+    match status {
+        Status::Waiting | Status::SigningIn => true,
+        Status::SignedIn(_) => {
+            live.identified.load(Ordering::Acquire) != ticket || live.cheevos.loading()
+        }
+        Status::Off | Status::NoAccount | Status::Rejected(_) => false,
+    }
 }
 
 fn ready(live: &Live, seated: &Seated, core: &dyn RetroCore) -> bool {

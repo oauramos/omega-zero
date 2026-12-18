@@ -158,6 +158,9 @@ wifi_stop() {
 wifi_down() {
 	/bin/rm -f "$UP_MARK"
 	wifi_stop
+	# the interface down too, so the radio rests (a game takes Wi-Fi down for its length);
+	# a link holds the radio itself and is left alone
+	[ -f "$LINK_MARK" ] || $IP link set "$IFACE" down 2>/dev/null || true
 }
 
 wifi_status() {

@@ -1366,3 +1366,82 @@ fn every_note_of_wifis_and_network_times_panels_fits() {
         }
     }
 }
+
+/// A game seated at boot with Wi-Fi left on, the radio watched by `radio`.
+fn playing_with_wifi(wifi: bool, radio: &Radio) -> (TempDir, App) {
+    let d = tmp_root_with_carts(&["Emerald", "Fusion"]);
+    write_app_state(
+        d.path(),
+        &AppState {
+            cart: Some("Emerald".into()),
+            clock_set: true,
+            wifi,
+            ..Default::default()
+        },
+    )
+    .expect("write omega-zero.state");
+    let mut a = App::boot(d.path());
+    a.set_wifi_jobs(Box::new(radio.clone()));
+    a.on_core_ready();
+    for _ in 0..120 {
+        a.update(1.0 / 60.0);
+    }
+    assert!(matches!(a.phase(), Phase::Playing { .. }), "no game seated");
+    (d, a)
+}
+
+#[test]
+fn a_game_takes_wifi_down_after_its_start_and_the_shelf_brings_it_back() {
+    let radio = Radio::default();
+    let (d, mut a) = playing_with_wifi(true, &radio);
+    radio.forget_asked();
+    let mut now = 1_000;
+    a.tick_ms(now);
+    now += 10_000;
+    a.tick_ms(now);
+    assert!(
+        !radio.asked().contains(&WifiJob::Down),
+        "Wi-Fi went down before the game had time to fetch its achievements"
+    );
+    now += 6_000;
+    a.tick_ms(now);
+    assert_eq!(radio.asked(), vec![WifiJob::Down], "Wi-Fi stayed up in the game");
+    assert!(a.wifi().enabled(), "the game turned Wi-Fi off in Settings");
+    assert!(read_app_state(d.path()).wifi, "the game saved Wi-Fi as off");
+
+    radio.forget_asked();
+    a.apply(Action::Eject);
+    for _ in 0..240 {
+        a.update(1.0 / 60.0);
+    }
+    now += 1_000;
+    a.tick_ms(now);
+    assert!(
+        !matches!(a.phase(), Phase::Playing { .. }),
+        "Eject left the game seated"
+    );
+    assert!(
+        radio.asked().contains(&WifiJob::Up),
+        "leaving the game did not bring Wi-Fi back: {:?}",
+        radio.asked()
+    );
+}
+
+#[test]
+fn a_game_leaves_wifi_alone_when_settings_has_it_off() {
+    let radio = Radio::default();
+    let (_d, mut a) = playing_with_wifi(false, &radio);
+    radio.forget_asked();
+    a.tick_ms(1_000);
+    a.tick_ms(200_000);
+    a.apply(Action::Eject);
+    for _ in 0..240 {
+        a.update(1.0 / 60.0);
+    }
+    a.tick_ms(201_000);
+    assert!(
+        radio.asked().iter().all(|j| !matches!(j, WifiJob::Up | WifiJob::Down)),
+        "Wi-Fi off in Settings was touched by a game: {:?}",
+        radio.asked()
+    );
+}

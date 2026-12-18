@@ -79,6 +79,13 @@ const BATTERY_POLL_MS: Millis = 10_000;
 const CHARGE_POLL_MS: Millis = 1_000;
 const HEADPHONES_POLL_MS: Millis = 500;
 
+/// Wi-Fi in a game: up at its start for its achievements, then down until it is left. It goes
+/// down once the achievements want nothing more from the network, though not before the
+/// first figure, at the second if no network has been joined, and at the third in any case.
+const RADIO_GAME_MIN_MS: Millis = 15_000;
+const RADIO_GAME_ALONE_MS: Millis = 30_000;
+const RADIO_GAME_MAX_MS: Millis = 120_000;
+
 const BATTERY_LOW: u8 = 20;
 
 pub const LINK_LOST_MS: Millis = 2000;
@@ -424,6 +431,8 @@ pub struct App {
     pub(crate) charge_at: Millis,
     pub(crate) headphones: bool,
     pub(crate) headphones_at: Millis,
+    /// When the game under way started, for when Wi-Fi goes down in it.
+    pub(crate) game_since: Option<Millis>,
     pub(crate) battery: Option<Battery>,
     pub(crate) last_led: Option<LedState>,
     pub(crate) powering_off: bool,
@@ -619,6 +628,7 @@ impl App {
             charge_at: CHARGE_POLL_MS,
             headphones: false,
             headphones_at: 0,
+            game_since: None,
             battery: None,
             last_led: None,
             powering_off: false,
@@ -1096,6 +1106,31 @@ impl App {
 
     pub fn link_active(&self) -> bool {
         self.link.is_some()
+    }
+
+    /// Wi-Fi is wanted only on the shelves and menus and as a game starts: in a game, and while
+    /// it sleeps, the radio goes down (RADIO_GAME_*), unlocks earned meanwhile kept to send once
+    /// it is back. A cable link keeps it, running on its own hotspot.
+    fn hold_radio(&mut self, now: Millis) {
+        let in_game = matches!(
+            self.phase,
+            Phase::Playing { .. } | Phase::Polaroids { .. } | Phase::Doze { cart: Some(_) }
+        );
+        if !in_game || self.link_active() {
+            self.game_since = None;
+            self.wifi.hold(false, now);
+            return;
+        }
+        let since = now.saturating_sub(*self.game_since.get_or_insert(now));
+        let done = since >= RADIO_GAME_MAX_MS
+            || (since >= RADIO_GAME_ALONE_MS && !self.online())
+            || (since >= RADIO_GAME_MIN_MS && !crate::cheevos::wants_network());
+        if done && !self.wifi.held() && self.wifi.present() {
+            if self.wifi.enabled() {
+                eprintln!("omega-zero: wifi: down for the game after {} s", since / 1000);
+            }
+            self.wifi.hold(true, now);
+        }
     }
 
     pub fn begin_link(&mut self, client_id: u16) {
@@ -2070,6 +2105,7 @@ impl App {
 
     fn timers(&mut self) {
         let (now, watch) = (self.now(), self.wifi_watch());
+        self.hold_radio(now);
         self.wifi.tick(now, watch);
         self.bluetooth.tick(now, self.bluetooth_watch());
         self.ssh.tick(now, self.state.ssh);

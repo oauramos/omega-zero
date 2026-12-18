@@ -246,6 +246,12 @@ impl Cheevos {
             .is_some_and(|p| !p.in_flight)
     }
 
+    /// A game's set is asked for and has not come yet: being fetched, or waiting to be asked
+    /// again.
+    pub fn loading(&self) -> bool {
+        self.pending.lock().unwrap().is_some()
+    }
+
     pub fn unload_game(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
         *self.pending.lock().unwrap() = None;
