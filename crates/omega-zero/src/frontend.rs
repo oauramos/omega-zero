@@ -6,11 +6,11 @@ use omega_power::{Platform, Power};
 use omega_store::Cart;
 use omega_ui::{
     bezel_mark_face, chip_face, chip_face_in, chip_shadow_face, chip_shadow_face_in,
-    generated_face, lid_shadow_face, mark_height, mark_rect, model_shadow, rim, socket_face,
-    wallpaper_face, wears_label, CartFace, CartMeshes, CartModel, UndoFace, BEZEL_FILL,
-    SNES_SOCKETS,
+    generated_face, lid_shadow_face, mark_height, mark_rect, model_shadow, overlay_face, rim,
+    socket_face, wallpaper_face, wears_label, CartFace, CartMeshes, CartModel, UndoFace,
+    BEZEL_FILL, SNES_SOCKETS,
 };
-use omega_ui::{overlay_clear, overlay_face, overlay_path, SHELF_SLOTS};
+use omega_ui::SHELF_SLOTS;
 
 use crate::face_builder::FaceBuilder;
 use crate::frontend::faces::upload_nearest;
@@ -229,13 +229,11 @@ fn boot_faces(carts: &[&Cart]) -> Vec<(CartFace, bool)> {
     })
 }
 
-/// A card's own overlay for one system, read once and checked against each layout it is
-/// laid over: one that would hide the game is refused rather than drawn.
+/// A card's own overlay for one system, read once and drawn over whatever layout it is laid on.
 struct Overlay {
     platform: omega_store::Platform,
     face: Option<UndoFace>,
     tex: Option<TexId>,
-    checked: Vec<([i32; 4], bool)>,
 }
 
 /// A console's wordmark, uploaded once for each system and height it has been printed at.
@@ -411,7 +409,7 @@ impl Frontend {
         compositor.set_game_view(screen.view);
         compositor.set_still_view(screen.still);
         let picture = crate::video_mode::picture_rect(platform, screen.view);
-        let overlay = self.overlay(platform, picture, compositor);
+        let overlay = self.overlay(platform, compositor);
         let bezel = self.bezel(platform, screen.bands, picture, overlay, compositor);
         compositor.set_bezel(bezel);
         compositor.begin_frame();
@@ -640,7 +638,6 @@ impl Frontend {
     fn overlay(
         &mut self,
         platform: omega_store::Platform,
-        picture: [f32; 4],
         compositor: &mut Compositor,
     ) -> Option<TexId> {
         let at = match self.overlays.iter().position(|o| o.platform == platform) {
@@ -655,33 +652,12 @@ impl Frontend {
                     platform,
                     face,
                     tex: None,
-                    checked: Vec::new(),
                 });
                 self.overlays.len() - 1
             }
         };
-        let root = self.session.app().root().map(|r| r.to_path_buf());
         let o = &mut self.overlays[at];
         let face = o.face.as_ref()?;
-        let key = picture.map(|v| v.round() as i32);
-        let clear = match o.checked.iter().find(|(k, _)| *k == key) {
-            Some((_, clear)) => *clear,
-            None => {
-                let clear = overlay_clear(&face.rgba, face.w, face.h, picture);
-                if !clear {
-                    let path = root.map(|r| overlay_path(&r, platform));
-                    eprintln!(
-                        "omega-zero: overlay: {} covers the game at {picture:?}, so it is not drawn",
-                        path.map_or_else(String::new, |p| p.display().to_string())
-                    );
-                }
-                o.checked.push((key, clear));
-                clear
-            }
-        };
-        if !clear {
-            return None;
-        }
         if o.tex.is_none() {
             o.tex = Some(compositor.create_texture(face.w, face.h, &face.rgba));
         }

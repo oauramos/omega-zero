@@ -198,28 +198,3 @@ pub fn overlay_path(root: &Path, platform: Platform) -> PathBuf {
         .join(platform.dir_name())
         .join(format!("{}x{}.png", out_w(), out_h()))
 }
-
-/// The most of the game an overlay may hide behind solid pixels: a frame drawn for another
-/// layout, or with an opaque centre, would cover the picture, so it is refused. What it lays
-/// over the game part of the way, an LCD grid or the shadow of a screen's edge, lets the game
-/// through and is drawn; so is a frame that overlaps the picture's edge by a pixel, as overlays
-/// made for RetroArch's viewports do.
-const OVERLAY_COVER: f32 = 0.01;
-
-/// Whether a `w` by `h` RGBA overlay leaves `picture` clear, so the game shows through it: no
-/// more than [`OVERLAY_COVER`] of it under solid pixels.
-pub fn overlay_clear(rgba: &[u8], w: u32, h: u32, picture: [f32; 4]) -> bool {
-    let x0 = picture[0].max(0.0).round() as u32;
-    let y0 = picture[1].max(0.0).round() as u32;
-    let x1 = ((picture[0] + picture[2]).round().max(0.0) as u32).min(w);
-    let y1 = ((picture[1] + picture[3]).round().max(0.0) as u32).min(h);
-    if x1 <= x0 || y1 <= y0 || rgba.len() < (w * h * 4) as usize {
-        return false;
-    }
-    let total = ((x1 - x0) * (y1 - y0)) as f32;
-    let solid = (y0..y1)
-        .flat_map(|y| (x0..x1).map(move |x| (y * w + x) as usize * 4 + 3))
-        .filter(|&a| rgba[a] == 255)
-        .count() as f32;
-    solid / total <= OVERLAY_COVER
-}
