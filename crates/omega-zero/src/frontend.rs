@@ -8,9 +8,8 @@ use omega_ui::{
     bezel_mark_face, chip_face, chip_face_in, chip_shadow_face, chip_shadow_face_in,
     generated_face, lid_shadow_face, mark_height, mark_rect, model_shadow, overlay_face, rim,
     socket_face, wallpaper_face, wears_label, CartFace, CartMeshes, CartModel, UndoFace,
-    BEZEL_FILL, SNES_SOCKETS,
+    BEZEL_FILL, SHELF_SLOTS, SNES_SOCKETS,
 };
-use omega_ui::SHELF_SLOTS;
 
 use crate::face_builder::FaceBuilder;
 use crate::frontend::faces::upload_nearest;
@@ -393,10 +392,10 @@ impl Frontend {
     pub fn compose(&mut self, compositor: &mut Compositor) {
         compositor.set_shake(self.session.app().screen_shake());
         compositor.set_screen_power(self.session.app().screen_power());
-        compositor.set_frame_blend(self.session.app().frame_blending());
         let blue = self.blue.step(self.session.app());
         compositor.set_blue_light(blue);
         let platform = self.session.app().platform();
+        compositor.set_frame_blend(self.session.app().frame_blending() && platform.blends_frames());
         let frame = self.session.frame();
         if let Some(f) = &frame {
             self.picture = Some((platform, f.size()));

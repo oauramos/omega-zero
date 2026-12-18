@@ -72,3 +72,12 @@ fn only_the_ds_pico_8_and_ports_are_handed_over_to_programs_of_their_own() {
         );
     }
 }
+
+#[test]
+fn frame_blending_skips_the_playstation_snes_and_nes_only() {
+    let skipped: Vec<Platform> = Platform::ALL
+        .into_iter()
+        .filter(|p| !p.blends_frames())
+        .collect();
+    assert_eq!(skipped, [Platform::Nes, Platform::Snes, Platform::Ps1]);
+}

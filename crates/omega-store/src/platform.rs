@@ -101,6 +101,12 @@ impl Platform {
         false
     }
 
+    /// Whether Settings > Frame Blending reaches this system's games: not the PlayStation's,
+    /// the SNES's or the NES's, which are left sharp whatever the setting says.
+    pub fn blends_frames(self) -> bool {
+        !matches!(self, Platform::Ps1 | Platform::Snes | Platform::Nes)
+    }
+
     /// Whether the core's colour correction for a handheld's screen applies.
     pub fn colour_correction(self) -> bool {
         matches!(self, Platform::Gba | Platform::Gb | Platform::Gbc)
